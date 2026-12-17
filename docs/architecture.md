@@ -58,7 +58,7 @@ only parses and words.
 | Planner: itinerary, alternatives, replay | `services/common/planner.py` | Built, see [limits](#known-limits-in-the-code) |
 | Store: local file or DynamoDB | `services/common/store.py` | Built |
 | API | `services/api/handler.py` | Built: health, stations, assess, replay. `/v1/parse` planned |
-| Ingest | `scripts/ingest.py` | Partial: no versioning or S3, fails on some file mixes |
+| Ingest | `scripts/ingest.py` | Partial: no versioning or S3 |
 | Backtest | `scripts/backtest.py` | Partial: does not score the served path |
 | Frontend | `web/` | Partial: static HTML, two legs, no presets. Hosted on Amplify by manual upload |
 | Infrastructure | `infra/` (CDK, Python) | Partial: synthesizes, not deployed |
@@ -142,10 +142,10 @@ F1 to F4 are reproduced by [`logs/2026-12-17-repro.py`](logs/2026-12-17-repro.py
 | --- | --- | --- |
 | F1 | The timetable comes from each train's latest run, including in replay | A replay can use a schedule from after its date, giving wrong slack and outcome |
 | F2 | A reload overwrites by key and never deletes | Stale rows stay; an alternative can appear twice |
-| F3 | The first parquet file read fixes the schema | Ingest or backtest can crash on a mix of old and new files |
+| F3 | Fixed: files are read one by one and given the same columns and types | Not yet run on real files |
 | F4 | A later leg is searched over 3 start days | A train that runs once a week can be rejected |
 | F5 | The backtest calls the engine directly, without the season filter | Reported calibration would not describe the served model |
-| F6 | `build_layer.sh` is not executable; the stack deploys without the layer if it is missing | README deploy step fails; skipping it gives a Lambda without NumPy |
+| F6 | Fixed: `build_layer.sh` is executable; synth and deploy fail without the layer | Not yet deployed |
 | F7 | Replay outcome ignores a destination cancellation of train B; the cancellation cutoff uses start date, not event date | Small mismatch between what was said and what is scored |
 | F8 | Mixed and independent trip intervals are products or scaled bounds, not a joint bootstrap | Interval can be too narrow or poorly calibrated |
 | F9 | Only six ranked rows are returned | The planned train can drop out of the list |

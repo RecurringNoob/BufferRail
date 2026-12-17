@@ -13,7 +13,7 @@
 
 ## Not yet checked (needs your files or network)
 
-- Hugging Face is not reachable from this workspace, so neither delay config has been profiled. Run `scripts/profile_delays.py` on the files once downloaded.
+- Hugging Face is not reachable from this workspace, so neither delay config has been profiled. Once downloaded, run `python scripts/profile_delays.py "<older files glob>" "<newer files glob>" --stations CNB,DDU`.
 - Iowa Mesonet (METAR) is not on this workspace's allowed domains. Check winter coverage near the main junctions from your machine.
 
 ## Delay dataset (from the dataset card, files not yet profiled)

@@ -1,5 +1,5 @@
 from pathlib import Path
-from aws_cdk import (Stack, Duration, RemovalPolicy, CfnOutput,
+from aws_cdk import (Annotations, Stack, Duration, RemovalPolicy, CfnOutput,
                      aws_dynamodb as ddb, aws_s3 as s3, aws_lambda as lam,
                      aws_apigatewayv2 as apigw, aws_apigatewayv2_integrations as integ,
                      aws_budgets as budgets, aws_logs as logs)
@@ -28,7 +28,9 @@ class FogStack(Stack):
 
         layer_dir = ROOT / "build" / "layer"   # scripts/build_layer.sh puts NumPy here
         layers = [lam.LayerVersion(self, "NumpyLayer", code=lam.Code.from_asset(str(layer_dir)),
-                                   compatible_runtimes=[lam.Runtime.PYTHON_3_12])] if layer_dir.exists() else []
+                                   compatible_runtimes=[lam.Runtime.PYTHON_3_12])] if (layer_dir / "python" / "numpy").is_dir() else []
+        if not layers:  # an error annotation stops synth and deploy, but still allows destroy
+            Annotations.of(self).add_error("NumPy layer is missing: run ./scripts/build_layer.sh from the repo root first")
 
         fn = lam.Function(self, "ApiFn", runtime=lam.Runtime.PYTHON_3_12, handler="api.handler.handler",
                           code=lam.Code.from_asset(str(ROOT / "services"), exclude=["**/__pycache__"]),

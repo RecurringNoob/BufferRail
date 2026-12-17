@@ -13,6 +13,9 @@ of Dec 18.** Confirm the submission cut-off time before planning Dec 20.
 
 ## Step 1: unblock deploy and real data (Dec 17 night to Dec 18 morning)
 
+Status: the layer (F6) and schema (F3) rows are done and tested on synthetic data. Deploy,
+profiling and the real-row checks are still open; they need AWS credentials and the delay files.
+
 | Task | Files | Done when |
 | --- | --- | --- |
 | Make the layer script executable; fail synth or deploy when the layer is missing (F6) | `scripts/build_layer.sh`, `infra/stacks/fog_stack.py` | `./scripts/build_layer.sh` runs; deploy without a layer stops with a message |

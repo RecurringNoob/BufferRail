@@ -7,6 +7,7 @@ import argparse, glob, json, sys, time
 from pathlib import Path
 
 import pandas as pd
+import pyarrow as pa
 import pyarrow.dataset as ds
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "services"))
@@ -16,23 +17,44 @@ COLS = ["train_number", "train_name", "category", "start_date", "status", "seq",
         "scheduled_arrival", "scheduled_departure", "arrival_reported", "arrival_delay_min",
         "departure_delay_min", "run_quality"]
 TIMES = ["scheduled_arrival", "scheduled_departure"]
+NUMBERS = ["seq", "arrival_delay_min", "departure_delay_min", "run_quality"]
+OPTIONAL = {"arrival_reported", "run_quality"}  # only the newer source has to carry these
 MIN_QUALITY = 0.5
+
+
+def read_file(path, where=None):
+    """One file as a frame with every column in COLS and the same types, whatever the file declares."""
+    data = ds.dataset(path, format="parquet")
+    missing = set(COLS) - set(data.schema.names)
+    if missing - OPTIONAL:
+        sys.exit(f"{path}: missing columns {sorted(missing - OPTIONAL)}")
+    df = data.to_table(columns=[c for c in COLS if c not in missing], filter=where).to_pandas()
+    df = df.reindex(columns=COLS)
+    df["train_number"] = df["train_number"].astype(str)
+    df["start_date"] = pd.to_datetime(df["start_date"])
+    for c in TIMES:
+        df[c] = pd.to_datetime(df[c])
+        if df[c].dt.tz is not None:
+            df[c] = df[c].dt.tz_convert("Asia/Kolkata").dt.tz_localize(None)
+    for c in NUMBERS:
+        df[c] = pd.to_numeric(df[c]).astype("float64")
+    return df
 
 
 def load(patterns, stations=None):
     files = sorted({f for p in patterns for f in glob.glob(p, recursive=True)})
     if not files:
         sys.exit("no input files matched")
-    data = ds.dataset(files, format="parquet")
     where = None
     if stations:  # every stop of every train that calls at one of these stations
-        hit = data.to_table(columns=["train_number"], filter=ds.field("station_code").isin(stations))
-        where = ds.field("train_number").isin(hit["train_number"].unique())
-    df = data.to_table(columns=COLS, filter=where).to_pandas()
-    df["start_date"] = pd.to_datetime(df["start_date"])
-    for c in TIMES:
-        if df[c].dt.tz is not None:
-            df[c] = df[c].dt.tz_convert("Asia/Kolkata").dt.tz_localize(None)
+        trains = set()
+        for f in files:
+            hit = ds.dataset(f, format="parquet").to_table(
+                columns=["train_number"], filter=ds.field("station_code").isin(stations))
+            trains.update(str(t) for t in hit["train_number"].to_pylist())
+        where = ds.field("train_number").cast(pa.string()).isin(pa.array(sorted(trains), pa.string()))
+    # Read file by file: a single dataset takes its schema from the first file only.
+    df = pd.concat([read_file(f, where) for f in files], ignore_index=True)
     return df.drop_duplicates(["train_number", "start_date", "seq"], keep="last")
 
 
