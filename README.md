@@ -1,6 +1,6 @@
 # Fog Mode
 
-Connection-risk planner for Indian trains in winter fog: probability of missing each connection, a recommended buffer, and ranked alternatives. Built for Winter Hacks, Dec 17 to 20, 2026. Architecture plan: see the plan document.
+Connection-risk planner for Indian trains in winter fog: probability of missing each connection, a recommended buffer, and ranked alternatives. Built for Winter Hacks, Dec 17 to 20, 2026. See the [architecture plan](docs/architecture.md), [implementation plan](docs/implementation-plan.md) and [work logs](docs/logs/).
 
 ## Layout
 
