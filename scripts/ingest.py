@@ -96,7 +96,8 @@ def build(df, names=None, synthetic=False):
                 store.put("departures", f"ST#{code}", f"DEP#{dep % 1440 // 60:02d}{dep % 60:02d}#{number}", {})
         for station, h in g.drop_duplicates(["day", "station_code"]).groupby("station_code", sort=False):
             store.put("delay_stats", f"T#{number}", f"S#{station}", {
-                "d": ints(h["day"]), "a": ints(h["a"]), "p": ints(h["p"]), "s": ints(h["s"]), "n": ints(h["n"])})
+                "d": ints(h["day"]), "a": ints(h["a"]), "p": ints(h["p"]), "s": ints(h["s"]), "n": ints(h["n"]),
+                "ar": ints(h["arr_off"]), "dp": ints(h["dep_off"])})  # scheduled offsets on that date
     codes = sorted(df["station_code"].dropna().unique())
     store.put("timetable", "STATIONS", "ALL", [[c, (names or {}).get(c, c)] for c in codes])
     store.put("timetable", "META", "META", {
@@ -130,4 +131,4 @@ if __name__ == "__main__":
         o = {x["OutputKey"]: x["OutputValue"] for x in out}
         DynamoStore({"delay_stats": o["DelayStatsTable"], "timetable": o["TimetableTable"],
                      "departures": o["DeparturesTable"]}).put_all(store)
-        print("loaded DynamoDB")
+        print("loaded DynamoDB; rows not in this load were deleted")

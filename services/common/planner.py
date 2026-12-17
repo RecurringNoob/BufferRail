@@ -1,5 +1,6 @@
 """Turns an itinerary into engine inputs. Times are absolute minutes: date.toordinal() * 1440 + offset."""
 import json, zlib
+from bisect import bisect_right
 from datetime import date
 
 import numpy as np
@@ -38,8 +39,19 @@ class Planner:
     def train(self, number):
         return self._load("timetable", [(f"T#{number}", "META")])[0]
 
-    def leg(self, spec, earliest=None, on=None):
-        """One run of a train between two halts: boarding on date `on`, or first departure >= `earliest`."""
+    def scheduled(self, number, station, field, start, default):
+        """Scheduled offset in force for the run starting on `start`, and whether that run is on record.
+        field: 'ar' arrival or 'dp' departure."""
+        h = self.history(number, station)
+        if h and field in h:
+            for k in range(bisect_right(h["d"], start) - 1, -1, -1):
+                if h[field][k] is not None:
+                    return h[field][k], h["d"][k] == start
+        return default, False
+
+    def leg(self, spec, earliest=None, on=None, dated=False):
+        """One run of a train between two halts: boarding on date `on`, or first departure >= `earliest`.
+        With `dated`, use the schedule of that date instead of the latest one (replay and backtest)."""
         number, frm, to = spec["train"], spec["from"].upper(), spec["to"].upper()
         t = self.train(number)
         if not t:
@@ -54,13 +66,19 @@ class Planner:
             raise BadRequest(f"train {number} has no scheduled time at {frm} or {to}")
         if on is not None:
             starts = [on.toordinal() - dep_off // 1440]
-        else:
+        else:  # a full week, so weekly trains are found; one day early in case an older schedule was later
             first = (earliest - dep_off + 1439) // 1440
-            starts = range(first, first + 3)
+            starts = range(first - 1, first + 8)
         for start in starts:
-            if date.fromordinal(start).weekday() in t["days"]:
+            d, r, recorded = dep_off, arr_off, False
+            if dated:
+                d, recorded = self.scheduled(number, frm, "dp", start, dep_off)
+                r, _ = self.scheduled(number, to, "ar", start, arr_off)
+            if earliest is not None and start * 1440 + d < earliest:
+                continue
+            if recorded or date.fromordinal(start).weekday() in t["days"]:
                 return dict(train=number, name=t["name"], category=t["category"], frm=frm, to=to, start=start,
-                            dep_off=dep_off, arr_off=arr_off, dep=start * 1440 + dep_off, arr=start * 1440 + arr_off)
+                            dep_off=d, arr_off=r, dep=start * 1440 + d, arr=start * 1440 + r)
         raise BadRequest(f"train {number} does not run from {frm} at that time")
 
     def history(self, number, station):
@@ -107,11 +125,12 @@ class Planner:
             limit = float(req.get("limit", 0.10))
             if not 2 <= len(legs_in) <= 4 or not 0 <= m <= 240 or not 0 < limit < 1:
                 raise BadRequest("need 2-4 legs, min_transfer 0-240 and limit between 0 and 1")
-            legs = [self.leg(legs_in[0], on=day)]
+            dated = cutoff is not None
+            legs = [self.leg(legs_in[0], on=day, dated=dated)]
             for spec in legs_in[1:]:
                 if spec["from"].upper() != legs[-1]["to"]:
                     raise BadRequest("each leg must start where the previous one ends")
-                legs.append(self.leg(spec, earliest=legs[-1]["arr"]))
+                legs.append(self.leg(spec, earliest=legs[-1]["arr"], dated=dated))
         except (KeyError, TypeError, AttributeError) as e:
             raise BadRequest(f"malformed request: {e}") from e
         except BadRequest:
@@ -147,12 +166,15 @@ class Planner:
         station, dest = a["to"], planned["to"]
         numbers = [sk.rsplit("#", 1)[1] for sk, _ in self.store.query("departures", f"ST#{station}")]
         self._load("timetable", [(f"T#{n}", "META") for n in numbers])
+        if cutoff is not None:  # dated schedules need the histories up front; fetch them in batches
+            self._load("delay_stats", [(f"T#{n}", f"S#{s}") for n in numbers for s in (station, dest)])
         found = []
         for n in numbers:
             if n in (a["train"], planned["train"]):
                 continue
             try:
-                leg = self.leg({"train": n, "from": station, "to": dest}, earliest=a["arr"] - LOOK_BACK)
+                leg = self.leg({"train": n, "from": station, "to": dest}, earliest=a["arr"] - LOOK_BACK,
+                               dated=cutoff is not None)
             except BadRequest:
                 continue
             if leg["dep"] <= a["arr"] + LOOK_AHEAD:

@@ -70,8 +70,9 @@ def _margin(a_arr, b_dep):
     return a_arr - np.maximum(b_dep, 0.0)
 
 
-def _cap(x: np.ndarray, rng) -> np.ndarray:
-    return x if len(x) <= CAP else rng.choice(x, CAP, replace=False)
+def _cap(x: np.ndarray) -> np.ndarray:
+    # Fixed seed: the estimate must not depend on who is asking (API and backtest have to agree).
+    return x if len(x) <= CAP else np.random.default_rng(0).choice(x, CAP, replace=False)
 
 
 def _buffer(x: np.ndarray, m: float, limit: float, q: float) -> float | None:
@@ -96,7 +97,7 @@ def _core(c: Connection, m, limit, min_pairs, n_boot, rng):
         return dict(x=x, ok=~miss, common=common, p=p, lo=float(lo), hi=float(hi), n=n, method="paired")
     if len(c.a.arr) == 0 or len(c.b.dep) == 0:
         raise ValueError("no delay history for one of the trains")
-    a, b = _cap(c.a.arr, rng), np.maximum(_cap(c.b.dep, rng), 0.0)
+    a, b = _cap(c.a.arr), np.maximum(_cap(c.b.dep), 0.0)
     x = (a[:, None] - b[None, :]).ravel()
     p = float((x > thr).mean())
     boots = np.empty(min(n_boot, 500))

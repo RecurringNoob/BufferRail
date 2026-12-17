@@ -29,6 +29,9 @@ If the two configs share too few dates per pair, say so early: it changes the de
 
 ## Step 2: make the numbers correct (Dec 18)
 
+Status: F1, F2, F4 and F5 are fixed and tested on synthetic data. The DynamoDB load waits for the
+deploy. The December backtest needs the real files.
+
 | Task | Files | Done when |
 | --- | --- | --- |
 | Keep scheduled times per date (or per timetable period) and use the one in force on the replay date (F1) | `scripts/ingest.py`, `services/common/planner.py` | Repro F1 reports 60 min, with a test |

@@ -4,3 +4,5 @@ pyarrow
 duckdb
 pytest
 boto3
+matplotlib
+moto

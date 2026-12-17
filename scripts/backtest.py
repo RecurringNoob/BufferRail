@@ -4,6 +4,7 @@
   python scripts/backtest.py ... --month 2026-01                                          # report only
 """
 import argparse, sys
+from datetime import date
 from pathlib import Path
 
 import numpy as np
@@ -11,8 +12,9 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "services"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from engine.risk import Connection, Series, assess_connection  # noqa: E402
-from ingest import load, prepare  # noqa: E402
+from common.planner import FAILED, RAN, BadRequest, Planner  # noqa: E402
+from engine.risk import assess_connection  # noqa: E402
+from ingest import build, load, prepare  # noqa: E402
 
 
 def pairs_at(df, station, m, max_pairs, rng):
@@ -32,43 +34,118 @@ def pairs_at(df, station, m, max_pairs, rng):
     return [(hist[a], hist[b], slack, shift) for a, b, slack, shift in out]
 
 
-def series(h, field, shift=0):
-    h = h.dropna(subset=[field])
-    v = h[field].to_numpy(float)
-    return Series(h.index.to_numpy() - shift, v, v)
+def outcome(planner, a, b, m):
+    """What happened on this run: True missed, False made it, None not recorded."""
+    def on_record(leg, station, field):
+        h = planner.history(leg["train"], station)
+        if not h or leg["start"] not in h["d"]:
+            return None, None
+        i = h["d"].index(leg["start"])
+        return h["s"][i], h[field][i] if h["s"][i] == RAN else None
+
+    station = a["to"]
+    state_a, arrived = on_record(a, station, "a")
+    state_b, departed = on_record(b, station, "p")
+    if FAILED in (state_a, state_b, on_record(b, b["to"], "a")[0]):
+        return True
+    if arrived is None or departed is None:
+        return None
+    return bool(arrived - max(departed, 0) > b["dep"] - a["arr"] - m)
 
 
-def run(df, stations, month, m=10.0, max_pairs=300):
+def run(df, stations, month, m=10.0, max_pairs=300, limit=0.10):
+    """Weekly expanding window. Legs, series, season filter and cancellation risk all come from the Planner,
+    so a prediction here equals what the API gives for the same connection and cutoff."""
     rng, rows = np.random.default_rng(0), []
+    planner = Planner(build(df))
     first = pd.Timestamp(f"{month}-01")
-    pairs = [p for s in stations for p in pairs_at(df, s, m, max_pairs, rng)]
+    pairs = []
+    for station in stations:
+        for ha, hb, *_ in pairs_at(df, station, m, max_pairs, rng):
+            a, b = str(ha.train_number.iloc[0]), str(hb.train_number.iloc[0])
+            pairs.append((station, {"train": a, "from": planner.train(a)["stops"][0][0], "to": station},
+                          {"train": b, "from": station, "to": planner.train(b)["stops"][-1][0]}))
     for week in pd.date_range(first, first + pd.offsets.MonthEnd(0), freq="7D"):
+        print(f"week of {week.date()}: {len(pairs)} train pairs", file=sys.stderr)
         lo, hi = week.toordinal(), min(week + pd.Timedelta(days=7), first + pd.offsets.MonthBegin(1)).toordinal()
-        fit = []
-        for ha, hb, slack, shift in pairs:
-            a, b = series(ha[ha.index < lo], "a"), series(hb[hb.index < lo], "p", shift)
-            if len(a.arr) and len(b.arr):
-                fit.append((ha, hb, slack, shift, a, b))
-        # baseline 1: training miss rate by 15-minute slack bin
-        bins = {}
-        for *_, slack, shift, a, b in fit:
-            _, i, j = np.intersect1d(a.dates, b.dates, return_indices=True)
-            bins.setdefault(int(slack // 15), []).extend(a.arr[i] - np.maximum(b.dep[j], 0) > slack - m)
-        for ha, hb, slack, shift, a, b in fit:
-            conn = Connection(a, b, slack)
-            r = assess_connection(conn, m, n_boot=200)
-            ind = assess_connection(conn, m, min_pairs=10**9, n_boot=1)
-            mean = float(a.arr.mean() - max(b.dep.mean(), 0) > slack - m)
-            binned = np.mean(bins[int(slack // 15)]) if bins.get(int(slack // 15)) else np.nan
-            test_a, test_b = series(ha, "a"), series(hb, "p", shift)
-            days, i, j = np.intersect1d(test_a.dates, test_b.dates, return_indices=True)
-            for d, x, y in zip(days, test_a.arr[i], test_b.dep[j]):
-                if lo <= d < hi:
-                    margin = x - max(y, 0)
-                    rows.append(dict(day=d, y=float(margin > slack - m), model=r.p_miss, independent=ind.p_miss,
-                                     slack_bin=binned, train_mean=np.clip(mean, 0.01, 0.99),
-                                     broke=np.nan if r.buffer_min is None else float(margin > r.buffer_min - m)))
+        bins, cases = {}, []  # bins: baseline 1, training miss rate by 15-minute slack bin
+        for station, spec_a, spec_b in pairs:
+            binned_pair = False
+            for day in range(lo, hi):
+                try:
+                    a = planner.leg(spec_a, on=date.fromordinal(day), dated=True)
+                    b = planner.leg(spec_b, earliest=a["arr"], dated=True)
+                except BadRequest:
+                    continue
+                slack = b["dep"] - a["arr"]
+                if not m <= slack <= m + 180:
+                    continue
+                conn, _ = planner.connection(a, b, True, day, lo)
+                if not len(conn.a.arr) or not len(conn.b.dep):
+                    continue
+                if not binned_pair:
+                    _, i, j = np.intersect1d(conn.a.dates, conn.b.dates, return_indices=True)
+                    bins.setdefault(slack // 15, []).extend(
+                        conn.a.arr[i] - np.maximum(conn.b.dep[j], 0) > slack - m)
+                    binned_pair = True
+                y = outcome(planner, a, b, m)
+                if y is None:
+                    continue
+                r = assess_connection(conn, m, limit, n_boot=1)
+                ind = assess_connection(conn, m, limit, min_pairs=10**9, n_boot=1)
+                mean = float(conn.a.arr.mean() - max(conn.b.dep.mean(), 0) > slack - m)
+                broke = np.nan
+                if r.buffer_min is not None:
+                    with_buffer = dict(b, dep=a["arr"] + r.buffer_min)  # same run, leaving after the advised gap
+                    broke = float(outcome(planner, a, with_buffer, m))
+                cases.append(dict(day=day, station=station, train_a=a["train"], train_b=b["train"],
+                                  slack=slack, hour=a["arr"] % 1440 // 60, method=r.method, y=float(y),
+                                  model=r.p_miss, independent=ind.p_miss,
+                                  train_mean=np.clip(mean, 0.01, 0.99), broke=broke, cutoff=lo))
+        for c in cases:
+            seen = bins.get(c["slack"] // 15)
+            rows.append(dict(c, slack_bin=np.mean(seen) if seen else np.nan))
     return pd.DataFrame(rows)
+
+
+def slices(res, min_n=100):
+    """Predicted against observed by group, worst first. Small groups are left out."""
+    groups = {"station": res.station, "method": res.method,
+              "gap": pd.cut(res.slack, [-1, 59, 119, 10**6], labels=["under 60 min", "60-119", "120 and over"]),
+              "arrival": pd.cut(res.hour, [-1, 5, 11, 17, 23], labels=["00-06", "06-12", "12-18", "18-24"])}
+    found = []
+    for name, key in groups.items():
+        for value, g in res.groupby(key, observed=True):
+            if len(g) >= min_n:
+                found.append((abs(g.model.mean() - g.y.mean()), f"{name} {value}", len(g), g.model.mean(),
+                              g.y.mean(), np.mean((g.model - g.y) ** 2)))
+    if not found:
+        return f"slices: no group has {min_n} cases"
+    lines = [f"slices, worst calibration gap first (groups of {min_n}+):",
+             f"  {'':24}{'n':>7}{'predicted':>11}{'observed':>10}{'Brier':>8}"]
+    lines += [f"  {label:24}{n:7}{p:11.3f}{y:10.3f}{brier:8.4f}"
+              for _, label, n, p, y, brier in sorted(found, reverse=True)]
+    return "\n".join(lines)
+
+
+def plot(res, path, title):
+    try:
+        import matplotlib
+    except ImportError:
+        print("matplotlib is not installed: no plot written", file=sys.stderr)
+        return
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    g = res.groupby(np.minimum((res.model * 10).astype(int), 9))
+    fig, ax = plt.subplots(figsize=(6, 6))
+    ax.plot([0, 1], [0, 1], "--", color="gray", label="perfect")
+    ax.plot(g.model.mean(), g.y.mean(), "o-", label="model")
+    for x, y, n in zip(g.model.mean(), g.y.mean(), g.size()):
+        ax.annotate(str(n), (x, y), textcoords="offset points", xytext=(4, -10), fontsize=8)
+    ax.set(xlim=(0, 1), ylim=(0, 1), xlabel="predicted miss risk", ylabel="observed miss rate", title=title)
+    ax.legend()
+    fig.savefig(path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
 
 
 def report(res):
@@ -108,6 +185,18 @@ if __name__ == "__main__":
     ap.add_argument("patterns", nargs="+")
     ap.add_argument("--stations", required=True)
     ap.add_argument("--month", required=True)
+    ap.add_argument("--out", default="docs/results", help="folder for the report and reliability plot")
     args = ap.parse_args()
     stations = args.stations.upper().split(",")
-    print(report(run(prepare(load(args.patterns, stations)), stations, args.month)))
+    res = run(prepare(load(args.patterns, stations)), stations, args.month)
+    text = report(res)
+    if not res.empty:
+        text += "\n" + slices(res)
+    name = f"{args.month}-{'-'.join(stations)}"
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"backtest-{name}.txt").write_text(text + "\n", encoding="utf-8")
+    if not res.empty:
+        plot(res, out / f"reliability-{name}.png", f"{args.month} {', '.join(stations)}")
+    print(text)
+    print(f"written to {out}")

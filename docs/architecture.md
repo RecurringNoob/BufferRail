@@ -59,7 +59,7 @@ only parses and words.
 | Store: local file or DynamoDB | `services/common/store.py` | Built |
 | API | `services/api/handler.py` | Built: health, stations, assess, replay. `/v1/parse` planned |
 | Ingest | `scripts/ingest.py` | Partial: no versioning or S3 |
-| Backtest | `scripts/backtest.py` | Partial: does not score the served path |
+| Backtest | `scripts/backtest.py` | Built: scores the served path; not yet run on real data |
 | Frontend | `web/` | Partial: static HTML, two legs, no presets. Hosted on Amplify by manual upload |
 | Infrastructure | `infra/` (CDK, Python) | Partial: synthesizes, not deployed |
 | S3 lake, `fog_state` table | `infra/` | Created by the stack, unused |
@@ -136,15 +136,15 @@ To add: training cutoff and sources used in each assessment response.
 
 ## Known limits in the code
 
-F1 to F4 are reproduced by [`logs/2026-12-17-repro.py`](logs/2026-12-17-repro.py).
+F1 to F4 were reproduced, before the fixes, by [`logs/2026-12-17-repro.py`](logs/2026-12-17-repro.py).
 
 | ID | Limit | Effect |
 | --- | --- | --- |
-| F1 | The timetable comes from each train's latest run, including in replay | A replay can use a schedule from after its date, giving wrong slack and outcome |
-| F2 | A reload overwrites by key and never deletes | Stale rows stay; an alternative can appear twice |
+| F1 | Fixed: replay and backtest use the scheduled times stored for that date | The list of stops still comes from the latest run |
+| F2 | Fixed: a load deletes rows it does not contain | Loading fewer junctions removes the others; not yet run on real DynamoDB |
 | F3 | Fixed: files are read one by one and given the same columns and types | Not yet run on real files |
-| F4 | A later leg is searched over 3 start days | A train that runs once a week can be rejected |
-| F5 | The backtest calls the engine directly, without the season filter | Reported calibration would not describe the served model |
+| F4 | Fixed: a later leg is searched over a full week | A long wait is accepted and shown as a large gap |
+| F5 | Fixed: the backtest builds legs and connections through the planner | Scores single connections, not whole trips |
 | F6 | Fixed: `build_layer.sh` is executable; synth and deploy fail without the layer | Not yet deployed |
 | F7 | Replay outcome ignores a destination cancellation of train B; the cancellation cutoff uses start date, not event date | Small mismatch between what was said and what is scored |
 | F8 | Mixed and independent trip intervals are products or scaled bounds, not a joint bootstrap | Interval can be too narrow or poorly calibrated |

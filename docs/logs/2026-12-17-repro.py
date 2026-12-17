@@ -39,10 +39,9 @@ store = build(a_new=later_departure(new, "90002"), b_old=old)
 slack = Planner(store).replay({"date": "2026-01-20", "legs": LEGS})["known_then"]["connections"][0]["slack_min"]
 print(f"F1 replay slack: {slack:.0f} min (January schedule: 60)")
 
-# F2: put_item overwrites by key, so a changed departure time leaves the old row behind
+# F2: a changed departure time must not leave the old row behind after a reload
 store, reload = build(a_new=new, b_old=old), build(a_new=later_departure(new, "90003"), b_old=old)
-for table in store.data:
-    store.data[table].update(reload.data[table])
+store.put_all(reload)
 alts = Planner(store).assess({"date": "2026-12-22", "legs": LEGS})[0]["alternatives"]
 print("F2 alternatives after reload:", [a["train"] for a in alts])
 

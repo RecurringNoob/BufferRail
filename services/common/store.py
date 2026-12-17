@@ -18,6 +18,10 @@ class LocalStore:
     def get_many(self, table, keys):
         return {k: self.data[table][k] for k in keys if k in self.data[table]}
 
+    def put_all(self, local):
+        """Replace the contents with another load."""
+        self.data = {t: dict(rows) for t, rows in local.data.items()}
+
     def query(self, table, pk):
         return sorted((sk, v) for (p, sk), v in self.data[table].items() if p == pk)
 
@@ -54,7 +58,21 @@ class DynamoStore:
             args["ExclusiveStartKey"] = r["LastEvaluatedKey"]
 
     def put_all(self, local):
+        """Replace the contents with another load. New rows are written first, then stale ones deleted."""
+        if not all(local.data.values()):
+            raise ValueError("refusing to load an empty table")
         for table, items in local.data.items():
-            with self.db.Table(self.names[table]).batch_writer() as w:
+            t = self.db.Table(self.names[table])
+            with t.batch_writer() as w:
                 for (pk, sk), v in items.items():
                     w.put_item(Item={"pk": pk, "sk": sk, "d": json.dumps(v, separators=(",", ":"))})
+            args, stale = {"ProjectionExpression": "pk, sk"}, []
+            while True:
+                r = t.scan(**args)
+                stale += [it for it in r["Items"] if (it["pk"], it["sk"]) not in items]
+                if "LastEvaluatedKey" not in r:
+                    break
+                args["ExclusiveStartKey"] = r["LastEvaluatedKey"]
+            with t.batch_writer() as w:
+                for key in stale:
+                    w.delete_item(Key=key)

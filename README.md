@@ -48,7 +48,7 @@ Then put the `ApiUrl` output in `web/config.js` and upload `web/` to Amplify Hos
 ## Known gaps
 
 - Fallback for a train with little shared history is independent sampling of its own history only. No category or region fallback; a train with no history at a station returns an error.
-- No fog conditioning, Bedrock, Step Functions or versioned data swap. A reload overwrites items in place and leaves removed trains behind.
+- No fog conditioning, Bedrock, Step Functions or versioned data swap. A reload writes in place, then deletes rows it does not contain.
 - No preset trips yet: choose them from real data before January 2026.
 - Station changes between legs are not supported.
 - CORS is `*`; lock it to the frontend origin, and add API throttling, before submission.
