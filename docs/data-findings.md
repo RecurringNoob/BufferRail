@@ -15,3 +15,10 @@
 
 - Hugging Face is not reachable from this workspace, so neither delay config has been profiled. Run `scripts/profile_delays.py` on the files once downloaded.
 - Iowa Mesonet (METAR) is not on this workspace's allowed domains. Check winter coverage near the main junctions from your machine.
+
+## Delay dataset (from the dataset card, files not yet profiled)
+
+- **No intermediate departure delay in the older config.** It gives departure delay only at the origin. Ingest uses the arrival delay as a stand-in at other stops. This affects both predictions and backtest labels for last winter; say so in the writeup.
+- Runs in the older config with any delay over 12 hours are dropped, and premium trains have an empty category.
+- The newer config's `start_date` values begin around Oct 2026. Cancellation rates come only from it (at least 20 runs).
+- The data carries scheduled timestamps per stop, so ingest derives halts, day offsets and running weekdays from it. The timetable repo is only needed for station names (`--names`).

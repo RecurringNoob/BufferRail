@@ -6,29 +6,50 @@ Connection-risk planner for Indian trains in winter fog: probability of missing 
 
 | Path | What |
 | --- | --- |
-| `services/engine/risk.py` | Date-paired Monte Carlo risk engine, NumPy only. Tested. |
-| `services/api/handler.py` | Hello-world Lambda: `GET /v1/health`, `POST /v1/assess` (501 until wired) |
-| `infra/` | CDK (Python): S3 lake, 4 DynamoDB tables, Lambda, HTTP API, optional budget alarm |
-| `scripts/build_timetable.py` | Normalise the open timetable into halts-only tables with day offsets |
-| `scripts/profile_delays.py` | Schema-agnostic profile of the delay files (DuckDB) |
-| `docs/data-findings.md` | What the data checks found so far |
+| `services/engine/risk.py` | Date-paired Monte Carlo risk engine, NumPy only |
+| `services/common/` | Planner (itinerary, alternatives, replay) and local/DynamoDB store |
+| `services/api/handler.py` | `/v1/health`, `/v1/stations`, `/v1/assess`, `/v1/replay` |
+| `scripts/ingest.py` | Delay parquet files to serving items; derives the timetable from them |
+| `scripts/backtest.py` | Weekly expanding-window backtest, three baselines, buffer check |
+| `scripts/serve.py` | Local server for `web/` and the API |
+| `web/` | Static page; set the API address in `config.js` |
+| `infra/` | CDK stack |
 
-## Tonight
+## Run locally on sample (synthetic) data
 
 ```bash
-pip install -r infra/requirements.txt pytest duckdb numpy pandas
-python -m pytest -q                              # engine tests
-python scripts/profile_delays.py "data/raw/*.parquet"   # once the delay files are downloaded
-
-# deploy (budget alarm on from the first deploy)
-./scripts/build_layer.sh                         # NumPy layer, no Docker needed
-cd infra && npx aws-cdk bootstrap && npx aws-cdk deploy -c budget_email=you@example.com
-curl "$(aws cloudformation describe-stacks --stack-name FogModeStack --query "Stacks[0].Outputs[?OutputKey=='ApiUrl'].OutputValue" --output text)/v1/health"
+pip install -r requirements-dev.txt
+python -m pytest -q
+python scripts/make_sample_data.py
+python scripts/ingest.py "build/sample/*.parquet" --synthetic
+python scripts/serve.py        # http://localhost:8000, try 90001 AAA BBB then 90002 DDD
 ```
 
-Region defaults to `ap-south-1`; set `CDK_DEFAULT_REGION` to change it.
+## Real data
+
+```bash
+pip install huggingface_hub
+hf download pjay-in/indian-railways-delays --repo-type dataset --local-dir data/raw
+python scripts/ingest.py "data/raw/**/*.parquet" --stations CNB,DDU     # start with a few junctions
+python scripts/backtest.py "data/raw/**/*.parquet" --stations CNB,DDU --month 2025-12
+```
+
+## Deploy
+
+```bash
+pip install -r infra/requirements.txt
+./scripts/build_layer.sh
+cd infra && npx aws-cdk bootstrap && npx aws-cdk deploy -c budget_email=you@example.com && cd ..
+python scripts/ingest.py "data/raw/**/*.parquet" --stations CNB,DDU --dynamo
+```
+
+Then put the `ApiUrl` output in `web/config.js` and upload `web/` to Amplify Hosting (deploy without Git). Region defaults to `ap-south-1`.
 
 ## Known gaps
 
-- In Lambda the asset root is `services/`, so the engine imports as `engine.risk` there and `services.engine.risk` in tests. Handle that when wiring `/v1/assess`.
-- CORS is `*` for now; lock to the frontend origin before submission.
+- Fallback for a train with little shared history is independent sampling of its own history only. No category or region fallback; a train with no history at a station returns an error.
+- No fog conditioning, Bedrock, Step Functions or versioned data swap. A reload overwrites items in place and leaves removed trains behind.
+- No preset trips yet: choose them from real data before January 2026.
+- Station changes between legs are not supported.
+- CORS is `*`; lock it to the frontend origin, and add API throttling, before submission.
+- The page is plain HTML, not the React app in the plan.

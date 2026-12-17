@@ -135,7 +135,7 @@ def assess_trip(conns: list[Connection], min_transfer: float = 10.0, limit: floa
         if k["method"] != "paired":
             surv_other *= (1.0 - k["p"])
     if not paired:
-        return TripRisk(risks, surv_other, 1 - max(r.ci_high for r in risks), 1 - min(r.ci_low for r in risks), 0, "independent")
+        return TripRisk(risks, surv_other, float(np.prod([1 - r.ci_high for r in risks])), float(np.prod([1 - r.ci_low for r in risks])), 0, "independent")
     dates = paired[0]["common"]
     for k in paired[1:]:
         dates = np.intersect1d(dates, k["common"], assume_unique=True)
@@ -143,7 +143,7 @@ def assess_trip(conns: list[Connection], min_transfer: float = 10.0, limit: floa
         s = surv_other
         for k in paired:
             s *= (1.0 - k["p"])
-        return TripRisk(risks, s, 1 - max(r.ci_high for r in risks), 1 - min(r.ci_low for r in risks), len(dates), "independent")
+        return TripRisk(risks, s, float(np.prod([1 - r.ci_high for r in risks])), float(np.prod([1 - r.ci_low for r in risks])), len(dates), "independent")
     ok = np.ones(len(dates), dtype=bool)
     for k in paired:
         ok &= k["ok"][np.searchsorted(k["common"], dates)]

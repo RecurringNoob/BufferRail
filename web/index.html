@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fog Mode: will you make your train connection?</title>
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;700;900&display=swap" rel="stylesheet">
+<style>
+:root{--fog:#e7ebec;--card:#fff;--ink:#1c2730;--board:#ffcb05;--stop:#a9231c;--go:#1b6a44}
+*{box-sizing:border-box}
+body{margin:0;background:var(--fog);color:var(--ink);font:16px/1.5 Overpass,system-ui,sans-serif}
+main{max-width:44rem;margin:auto;padding:1rem}
+h1{background:var(--board);border:4px solid var(--ink);border-radius:6px;padding:.6rem 1rem;font-weight:900;text-align:center;margin:0 0 1rem}
+form,section{background:var(--card);border-radius:8px;padding:1rem;margin-bottom:1rem}
+label{display:block;font-weight:700;margin-bottom:.5rem}
+input{font:inherit;padding:.4rem;border:2px solid var(--ink);border-radius:4px;width:100%}
+.leg{display:grid;grid-template-columns:2fr 1fr 1fr;gap:.5rem}
+button{font:inherit;font-weight:700;padding:.5rem 1rem;border:2px solid var(--ink);border-radius:4px;background:var(--board);cursor:pointer}
+.risk{font-size:2.5rem;font-weight:900;line-height:1.1}.bad{color:var(--stop)}.good{color:var(--go)}
+.bar{height:.8rem;background:var(--fog);border-radius:4px;overflow:hidden}.bar i{display:block;height:100%;background:currentColor}
+table{width:100%;border-collapse:collapse;font-size:.9rem}td,th{text-align:left;padding:.3rem;border-top:1px solid var(--fog)}
+.wide{overflow-x:auto}#warn{background:var(--stop);color:#fff;padding:.5rem;font-weight:700;border-radius:4px}
+</style>
+</head>
+<body>
+<main>
+<h1>Fog Mode</h1>
+<p>Check the chance of missing a train connection in winter, and what to do about it.</p>
+<form id="f">
+  <label>Travel date <input type="date" name="date" required></label>
+  <label>First train (number, from, change at)</label>
+  <div class="leg"><input name="t1" required aria-label="First train number"><input name="a" required aria-label="From station code"><input name="x" required aria-label="Change station code"></div>
+  <label>Second train (number, final station)</label>
+  <div class="leg"><input name="t2" required aria-label="Second train number"><input name="b" required aria-label="Destination station code"></div>
+  <label>Minutes needed to change <input type="number" name="m" value="10" min="0" max="240"></label>
+  <button name="mode" value="assess">Check my connection</button>
+  <button name="mode" value="replay">Replay a past date</button>
+</form>
+<div id="out" aria-live="polite"></div>
+</main>
+<script src="config.js"></script>
+<script>
+const out = document.getElementById("out");
+const esc = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+const pct = p => Math.round(p * 100) + "%";
+
+function view(r, happened) {
+  let h = r.data.synthetic ? '<p id="warn">Sample data, made up for testing. Not real train history.</p>' : "";
+  r.connections.forEach((c, i) => {
+    const cls = c.p_miss <= r.limit ? "good" : "bad", o = happened && happened[i];
+    h += `<section class="${cls}"><div class="risk">${pct(c.p_miss)} chance of missing it</div>
+      <div class="bar"><i style="width:${pct(c.p_miss)}"></i></div>
+      <div style="color:var(--ink)"><p>Change at ${esc(c.station)}: ${esc(c.from_train)} arrives ${esc(c.arrives)}, ${esc(c.to_train)} leaves ${esc(c.departs)} (${c.slack_min} min).
+      Range ${pct(c.interval[0])} to ${pct(c.interval[1])}, from ${c.history_days} past days${c.low_data ? " (little data, treat with caution)" : ""}.</p>
+      <p><b>${c.recommended_slack_min === null ? "No gap is long enough, because cancellations alone exceed your limit."
+        : `Leave at least ${Math.ceil(c.recommended_slack_min)} minutes to stay under ${pct(r.limit)} risk.`}</b></p>
+      ${c.cancellation_risk === null ? "<p>Delays only: cancellation risk is unavailable.</p>" : ""}
+      ${o ? `<p><b>What happened: ${o.missed === null ? "not recorded" : o.missed ? "missed" : "made it"}.</b>
+        Arrived ${esc(o.arrived || "unknown")}, onward train left ${esc(o.departed || "unknown")}.</p>` : ""}</div></section>`;
+  });
+  h += `<section><p><b>Whole trip succeeds: ${pct(r.trip.p_success)}</b></p><div class="wide"><table>
+    <tr><th>Onward train</th><th>Leaves</th><th>Likely arrival</th><th>Miss risk</th></tr>` +
+    r.alternatives.map(a => `<tr><td>${esc(a.train)} ${esc(a.name)}${a.planned ? " (yours)" : ""}</td><td>${esc(a.departs)}</td>
+      <td>${esc(a.likely_arrival)}</td><td class="${a.within_limit ? "good" : "bad"}">${pct(a.p_miss)}</td></tr>`).join("") +
+    `</table></div><p>${happened ? "Replay: estimates use only events before the chosen date." : `History from ${esc(r.data.from)} to ${esc(r.data.to)}.`} Data version ${esc(r.data.data_version)}.</p></section>`;
+  return h;
+}
+
+document.getElementById("f").onsubmit = async e => {
+  e.preventDefault();
+  const v = Object.fromEntries(new FormData(e.target)), replay = e.submitter?.value === "replay";
+  const legs = [[v.t1, v.a, v.x], [v.t2, v.x, v.b]].map(l => l.map(s => s.trim().toUpperCase()));
+  out.textContent = "Checking past runs…";
+  try {
+    const res = replay
+      ? await fetch(`${API_URL}/v1/replay?` + new URLSearchParams({date: v.date, min_transfer: v.m, legs: legs.map(l => l.join(":")).join()}))
+      : await fetch(`${API_URL}/v1/assess`, {method: "POST", headers: {"content-type": "application/json"},
+          body: JSON.stringify({date: v.date, min_transfer: +v.m, legs: legs.map(([train, from, to]) => ({train, from, to}))})});
+    const r = await res.json();
+    if (!res.ok) throw new Error(r.detail || "The service failed. Try again.");
+    out.innerHTML = replay ? view(r.known_then, r.outcome) : view(r);
+  } catch (err) { out.textContent = err.message; }
+};
+</script>
+</body>
+</html>

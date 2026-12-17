@@ -45,6 +45,8 @@ class FogStack(Stack):
                                                                        allow_methods=[apigw.CorsHttpMethod.GET, apigw.CorsHttpMethod.POST],
                                                                        allow_headers=["content-type"]))
         integration = integ.HttpLambdaIntegration("ApiInt", fn)
+        for path in ("/v1/stations", "/v1/replay"):
+            api.add_routes(path=path, methods=[apigw.HttpMethod.GET], integration=integration)
         api.add_routes(path="/v1/health", methods=[apigw.HttpMethod.GET], integration=integration)
         api.add_routes(path="/v1/assess", methods=[apigw.HttpMethod.POST], integration=integration)
 
@@ -59,4 +61,6 @@ class FogStack(Stack):
                     subscribers=[budgets.CfnBudget.SubscriberProperty(subscription_type="EMAIL", address=email)])])
 
         CfnOutput(self, "ApiUrl", value=api.api_endpoint)
+        for name, t in (("DelayStats", self.delay_stats), ("Timetable", self.timetable), ("Departures", self.departures)):
+            CfnOutput(self, f"{name}Table", value=t.table_name)   # read by scripts/ingest.py --dynamo
         CfnOutput(self, "LakeBucket", value=self.lake.bucket_name)

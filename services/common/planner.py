@@ -1,0 +1,202 @@
+"""Turns an itinerary into engine inputs. Times are absolute minutes: date.toordinal() * 1440 + offset."""
+import json, zlib
+from datetime import date
+
+import numpy as np
+
+from engine.risk import Connection, Series, assess_connection, assess_trip
+
+RAN, FAILED = 0, 1
+SEASON = {11, 12, 1, 2}
+MIN_SEASON, MIN_STATUS = 30, 20
+LOOK_BACK, LOOK_AHEAD, MAX_CANDIDATES = 360, 1440, 20
+
+
+class BadRequest(ValueError):
+    pass
+
+
+def clock(t):
+    return f"{date.fromordinal(t // 1440).isoformat()} {t % 1440 // 60:02d}:{t % 60:02d}"
+
+
+class Planner:
+    def __init__(self, store):
+        self.store, self.cache = store, {}
+
+    def _load(self, table, keys):
+        missing = [k for k in keys if (table, k) not in self.cache]
+        if missing:
+            got = self.store.get_many(table, missing)
+            for k in missing:
+                self.cache[(table, k)] = got.get(k)
+        return [self.cache[(table, k)] for k in keys]
+
+    def meta(self):
+        return self._load("timetable", [("META", "META")])[0] or {"data_version": "none"}
+
+    def train(self, number):
+        return self._load("timetable", [(f"T#{number}", "META")])[0]
+
+    def leg(self, spec, earliest=None, on=None):
+        """One run of a train between two halts: boarding on date `on`, or first departure >= `earliest`."""
+        number, frm, to = spec["train"], spec["from"].upper(), spec["to"].upper()
+        t = self.train(number)
+        if not t:
+            raise BadRequest(f"train {number} is not in the data")
+        codes = [s[0] for s in t["stops"]]
+        if frm not in codes or to not in codes[codes.index(frm) + 1:]:
+            raise BadRequest(f"train {number} does not call at {frm} and then {to}")
+        i = codes.index(frm)
+        j = codes.index(to, i + 1)
+        dep_off, arr_off = t["stops"][i][2], t["stops"][j][1]
+        if dep_off is None or arr_off is None:
+            raise BadRequest(f"train {number} has no scheduled time at {frm} or {to}")
+        if on is not None:
+            starts = [on.toordinal() - dep_off // 1440]
+        else:
+            first = (earliest - dep_off + 1439) // 1440
+            starts = range(first, first + 3)
+        for start in starts:
+            if date.fromordinal(start).weekday() in t["days"]:
+                return dict(train=number, name=t["name"], category=t["category"], frm=frm, to=to, start=start,
+                            dep_off=dep_off, arr_off=arr_off, dep=start * 1440 + dep_off, arr=start * 1440 + arr_off)
+        raise BadRequest(f"train {number} does not run from {frm} at that time")
+
+    def history(self, number, station):
+        return self._load("delay_stats", [(f"T#{number}", f"S#{station}")])[0]
+
+    def series(self, leg, station, field, offset, trip_day, cutoff):
+        """field: 'a' arrival or 'p' departure. With a cutoff, only events that happened before it are used."""
+        h = self.history(leg["train"], station)
+        day_off = offset // 1440
+        rows = [(d, v) for d, v, s in zip(h["d"], h[field], h["s"])
+                if s == RAN and v is not None and (cutoff is None or d + day_off < cutoff)] if h else []
+        season = [r for r in rows if date.fromordinal(r[0]).month in SEASON]
+        if date.fromordinal(trip_day).month in SEASON and len(season) >= MIN_SEASON:
+            rows = season
+        d = np.array([r[0] for r in rows], int) - (leg["start"] - trip_day)
+        v = np.array([r[1] for r in rows], float)
+        return Series(d, v, v)
+
+    def fail_rate(self, leg, station, cutoff):
+        """Share of runs that never served the station. None where only the older source has data."""
+        h = self.history(leg["train"], station)
+        if not h:
+            return None
+        s = [s for d, s, n in zip(h["d"], h["s"], h["n"])
+             if n and s in (RAN, FAILED) and (cutoff is None or d < cutoff)]
+        return s.count(FAILED) / len(s) if len(s) >= MIN_STATUS else None
+
+    def connection(self, a, b, first, trip_day, cutoff):
+        station = a["to"]
+        rates = [self.fail_rate(b, station, cutoff), self.fail_rate(b, b["to"], cutoff)]
+        rate_a = self.fail_rate(a, station, cutoff) if first else 0.0
+        covered = rate_a is not None and None not in rates
+        p = 1 - (1 - (rate_a or 0.0)) * (1 - max(r or 0.0 for r in rates))
+        conn = Connection(self.series(a, station, "a", a["arr_off"], trip_day, cutoff),
+                          self.series(b, station, "p", b["dep_off"], trip_day, cutoff),
+                          float(b["dep"] - a["arr"]), p if covered else 0.0)
+        return conn, covered
+
+    def assess(self, req, cutoff=None):
+        try:
+            legs_in = req["legs"]
+            day = date.fromisoformat(req["date"])
+            m = float(req.get("min_transfer", 10))
+            limit = float(req.get("limit", 0.10))
+            if not 2 <= len(legs_in) <= 4 or not 0 <= m <= 240 or not 0 < limit < 1:
+                raise BadRequest("need 2-4 legs, min_transfer 0-240 and limit between 0 and 1")
+            legs = [self.leg(legs_in[0], on=day)]
+            for spec in legs_in[1:]:
+                if spec["from"].upper() != legs[-1]["to"]:
+                    raise BadRequest("each leg must start where the previous one ends")
+                legs.append(self.leg(spec, earliest=legs[-1]["arr"]))
+        except (KeyError, TypeError, AttributeError) as e:
+            raise BadRequest(f"malformed request: {e}") from e
+        except BadRequest:
+            raise
+        except ValueError as e:
+            raise BadRequest(str(e)) from e
+
+        meta = self.meta()
+        seed = zlib.crc32(json.dumps([req, meta["data_version"], cutoff], sort_keys=True).encode())
+        built = [self.connection(a, b, i == 0, day.toordinal(), cutoff) for i, (a, b) in enumerate(zip(legs, legs[1:]))]
+        try:
+            trip = assess_trip([c for c, _ in built], m, limit, seed=seed)
+        except ValueError as e:
+            raise BadRequest(str(e)) from e
+
+        connections = []
+        for (a, b), r, (conn, covered) in zip(zip(legs, legs[1:]), trip.connections, built):
+            connections.append(dict(
+                station=a["to"], from_train=a["train"], to_train=b["train"],
+                arrives=clock(a["arr"]), departs=clock(b["dep"]), slack_min=conn.slack,
+                p_miss=r.p_miss, interval=[r.ci_low, r.ci_high], history_days=r.n_paired, method=r.method,
+                low_data=r.low_data, recommended_slack_min=r.buffer_min,
+                cancellation_risk=r.p_cancel if covered else None))
+        return dict(
+            connections=connections,
+            trip=dict(p_success=trip.p_success, interval=[trip.ci_low, trip.ci_high], method=trip.method),
+            alternatives=self.alternatives(legs, day.toordinal(), m, limit, cutoff, seed),
+            limit=limit, min_transfer=m, data=meta), legs
+
+    def alternatives(self, legs, trip_day, m, limit, cutoff, seed):
+        """Other trains for the last connection."""
+        a, planned = legs[-2], legs[-1]
+        station, dest = a["to"], planned["to"]
+        numbers = [sk.rsplit("#", 1)[1] for sk, _ in self.store.query("departures", f"ST#{station}")]
+        self._load("timetable", [(f"T#{n}", "META") for n in numbers])
+        found = []
+        for n in numbers:
+            if n in (a["train"], planned["train"]):
+                continue
+            try:
+                leg = self.leg({"train": n, "from": station, "to": dest}, earliest=a["arr"] - LOOK_BACK)
+            except BadRequest:
+                continue
+            if leg["dep"] <= a["arr"] + LOOK_AHEAD:
+                found.append(leg)
+        found = sorted(found, key=lambda x: x["dep"])[:MAX_CANDIDATES]
+        self._load("delay_stats", [(f"T#{x['train']}", f"S#{s}") for x in found for s in (station, dest)])
+        out = []
+        for leg in [planned] + found:
+            conn, _ = self.connection(a, leg, len(legs) == 2, trip_day, cutoff)
+            arrival = self.series(leg, dest, "a", leg["arr_off"], trip_day, cutoff)
+            if not len(arrival.arr):
+                continue
+            try:
+                r = assess_connection(conn, m, limit, seed=seed, n_boot=500)
+            except ValueError:
+                continue
+            out.append(dict(train=leg["train"], name=leg["name"], departs=clock(leg["dep"]),
+                            likely_arrival=clock(leg["arr"] + int(np.median(arrival.arr))),
+                            p_miss=r.p_miss, within_limit=r.p_miss <= limit, low_data=r.low_data,
+                            planned=leg is planned))
+        return sorted(out, key=lambda x: (not x["within_limit"],
+                                          x["likely_arrival"] if x["within_limit"] else x["p_miss"]))[:6]
+
+    def replay(self, req):
+        """What would have been said using only earlier events, then what happened."""
+        try:
+            cutoff = date.fromisoformat(req["date"]).toordinal()
+        except (KeyError, ValueError) as e:
+            raise BadRequest("date must be YYYY-MM-DD") from e
+        said, legs = self.assess(req, cutoff=cutoff)
+        outcome = []
+        for a, b in zip(legs, legs[1:]):
+            actual, failed = [], False
+            for leg, off, field, sched in ((a, a["arr_off"], "a", a["arr"]), (b, b["dep_off"], "p", b["dep"])):
+                h = self.history(leg["train"], a["to"])
+                value = None
+                if h and leg["start"] in h["d"]:
+                    i = h["d"].index(leg["start"])
+                    failed |= h["s"][i] == FAILED
+                    value = h[field][i] if h["s"][i] == RAN else None
+                actual.append(None if value is None else sched + value)
+            known = None not in actual
+            outcome.append(dict(
+                station=a["to"], arrived=clock(actual[0]) if actual[0] is not None else None,
+                departed=clock(actual[1]) if actual[1] is not None else None,
+                missed=True if failed else (bool(actual[0] + said["min_transfer"] > actual[1]) if known else None)))
+        return dict(known_then=said, outcome=outcome)
