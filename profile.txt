@@ -1,0 +1,68 @@
+
+=== data/raw/2025-02-08_2026-02-07/**/*.parquet: 17,522,150 rows, 16 columns
+  train_number                     VARCHAR        null=  0.0% distinct~4,812
+  train_name                       VARCHAR        null=  0.0% distinct~3,317
+  category                         VARCHAR        null=  0.0% distinct~8
+      values: [('PAS', '58.4%'), ('MEX', '23.4%'), ('SUF', '12.7%'), ('', '2.8%'), ('VNDB', '1.6%'), ('RAJ', '0.5%'), ('SHT', '0.4%'), ('GBR', '0.3%')]
+  start_date                       DATE           null=  0.0% distinct~355  range 2025-02-08 -> 2026-02-07
+  status                           VARCHAR        null=  0.0% distinct~1
+      values: [('completed', '100.0%')]
+  seq                              SMALLINT       null=  0.0% distinct~85
+  station_code                     VARCHAR        null=  0.0% distinct~7,863
+  scheduled_arrival                TIMESTAMP WITH TIME ZONE null=  6.2% distinct~536,043  range 2025-02-08 00:22:00+05:30 -> 2026-02-10 21:45:00+05:30
+  scheduled_departure              TIMESTAMP WITH TIME ZONE null=  6.2% distinct~536,693  range 2025-02-08 00:05:00+05:30 -> 2026-02-10 21:05:00+05:30
+  actual_arrival                   TIMESTAMP WITH TIME ZONE null=  7.1% distinct~537,123  range 2025-02-08 00:25:00+05:30 -> 2026-02-11 01:10:00+05:30
+  actual_departure                 TIMESTAMP WITH TIME ZONE null= 93.8% distinct~360,523  range 2025-02-08 00:06:00+05:30 -> 2026-02-08 02:50:00+05:30
+  arrival_reported                 BOOLEAN        null=100.0% distinct~0
+      values: [(None, '100.0%')]
+  departure_reported               BOOLEAN        null=100.0% distinct~0
+      values: [(None, '100.0%')]
+  arrival_delay_min                INTEGER        null=  7.1% distinct~833
+  departure_delay_min              INTEGER        null= 93.8% distinct~615
+  run_quality                      FLOAT          null=100.0% distinct~0
+      values: [(None, '100.0%')]
+  status by source test (status, arrival_reported not null, rows, share with arrival delay):
+      ('completed', False, 17522150, 0.929)
+  rows with status 'cancelled': 0.00%
+  run_quality min/p1/p10/median/max None, share of non-null below 0.5: None
+
+=== data/raw/data/**/*.parquet: 10,690,951 rows, 16 columns
+  train_number                     VARCHAR        null=  0.0% distinct~11,424
+  train_name                       VARCHAR        null=  0.0% distinct~7,374
+  category                         VARCHAR        null=  0.0% distinct~21
+  start_date                       DATE           null=  0.0% distinct~73  range 2026-10-07 -> 2026-12-16
+  status                           VARCHAR        null=  0.0% distinct~6
+      values: [('completed', '93.7%'), ('partially_cancelled', '2.0%'), ('cancelled', '1.9%'), ('incomplete', '1.6%'), ('diverted', '0.6%'), ('not_started', '0.2%')]
+  seq                              SMALLINT       null=  0.0% distinct~249
+  station_code                     VARCHAR        null=  0.0% distinct~8,620
+  scheduled_arrival                TIMESTAMP WITH TIME ZONE null=  5.3% distinct~97,707  range 2026-10-07 00:17:00+05:30 -> 2026-12-16 23:59:00+05:30
+  scheduled_departure              TIMESTAMP WITH TIME ZONE null=  5.3% distinct~97,686  range 2026-10-07 00:05:00+05:30 -> 2026-12-16 22:34:00+05:30
+  actual_arrival                   TIMESTAMP WITH TIME ZONE null= 36.2% distinct~97,587  range 2026-10-07 00:25:00+05:30 -> 2026-12-16 23:32:00+05:30
+  actual_departure                 TIMESTAMP WITH TIME ZONE null= 36.1% distinct~97,735  range 2026-10-07 00:05:00+05:30 -> 2026-12-16 23:20:00+05:30
+  arrival_reported                 BOOLEAN        null=  0.2% distinct~2
+      values: [(True, '63.8%'), (False, '36.0%'), (None, '0.2%')]
+  departure_reported               BOOLEAN        null=  0.2% distinct~2
+      values: [(True, '63.9%'), (False, '35.9%'), (None, '0.2%')]
+  arrival_delay_min                INTEGER        null= 36.2% distinct~2,585
+  departure_delay_min              INTEGER        null= 36.1% distinct~2,162
+  run_quality                      FLOAT          null=  0.0% distinct~2,078
+  status by source test (status, arrival_reported not null, rows, share with arrival delay):
+      ('completed', False, 16623, 0.0)
+      ('diverted', False, 5247, 0.0)
+      ('partially_cancelled', False, 976, 0.0)
+      ('cancelled', False, 296, 0.0)
+      ('incomplete', False, 174, 0.0)
+      ('completed', True, 10001384, 0.658)
+      ('partially_cancelled', True, 215466, 0.681)
+      ('cancelled', True, 201269, 0.0)
+      ('incomplete', True, 168080, 0.315)
+      ('diverted', True, 58128, 0.757)
+      ('not_started', True, 23308, 0.011)
+  rows with status 'cancelled': 1.89%
+  run_quality min/p1/p10/median/max [0.0, 0.0, 0.23999999463558197, 0.7250000238418579, 3.25], share of non-null below 0.5: 0.27615092427231214
+
+=== shared service dates per connecting train pair (10 to 190 min scheduled slack)
+  CNB older: 4811 pairs, median 43 dates, 59% have at least 30
+  CNB newer: 24392 pairs, median 9 dates, 12% have at least 30
+  DDU older: 3029 pairs, median 2 dates, 36% have at least 30
+  DDU newer: 32829 pairs, median 2 dates, 5% have at least 30

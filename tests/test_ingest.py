@@ -55,3 +55,14 @@ def test_missing_required_column_is_named(tmp_path, frames):
     old, new = frames
     with pytest.raises(SystemExit, match="departure_delay_min"):
         ingest.load(write(tmp_path, old.drop(columns=["departure_delay_min"]), new))
+
+
+def test_newer_row_without_arrival_reported_stays_newer(tmp_path, frames):
+    old, new = frames
+    new = new.astype({"arrival_reported": "boolean"})
+    row = new.index[(new.train_number == "90002") & (new.station_code == "DDD")][0]
+    new.loc[row, ["arrival_reported", "arrival_delay_min", "departure_delay_min"]] = pd.NA
+    new.loc[row, "status"] = "diverted"
+    df = ingest.prepare(ingest.load(write(tmp_path, old, new)))
+    hit = df[(df.train_number == "90002") & (df.station_code == "DDD") & (df.status == "diverted")]
+    assert hit[["n", "s"]].values.tolist() == [[1, 1]]

@@ -38,6 +38,8 @@ def read_file(path, where=None):
             df[c] = df[c].dt.tz_convert("Asia/Kolkata").dt.tz_localize(None)
     for c in NUMBERS:
         df[c] = pd.to_numeric(df[c]).astype("float64")
+    # Decide the source per file: some newer rows have no arrival_reported value.
+    df["newer"] = bool(df["arrival_reported"].notna().any())
     return df
 
 
@@ -62,7 +64,7 @@ def prepare(df):
     for col, t in (("arr_off", TIMES[0]), ("dep_off", TIMES[1])):
         df[col] = ((df[t] - df["start_date"]).dt.total_seconds() // 60).astype("Int64")
     a, p = df["arrival_delay_min"].astype("Int64"), df["departure_delay_min"].astype("Int64")
-    newer = df["arrival_reported"].notna()
+    newer = df["newer"]
     # The older source has no departure delay at intermediate stops: use the arrival delay there.
     p = p.where(p.notna() | newer, a)
     ran = (a.notna() | p.notna()) & ~(newer & (df["run_quality"] < MIN_QUALITY))
