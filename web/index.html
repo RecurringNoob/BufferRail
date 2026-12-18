@@ -51,7 +51,7 @@ function view(r, happened) {
       <div class="bar"><i style="width:${pct(c.p_miss)}"></i></div>
       <div style="color:var(--ink)"><p>Change at ${esc(c.station)}: ${esc(c.from_train)} arrives ${esc(c.arrives)}, ${esc(c.to_train)} leaves ${esc(c.departs)} (${c.slack_min} min).
       Range ${pct(c.interval[0])} to ${pct(c.interval[1])}, from ${c.history_days} past days${c.low_data ? " (little data, treat with caution)" : ""}.</p>
-      <p><b>${c.recommended_slack_min === null ? "No gap is long enough, because cancellations alone exceed your limit."
+      <p><b>${c.recommended_slack_min === null ? "No gap is long enough to get the risk under your limit."
         : `Leave at least ${Math.ceil(c.recommended_slack_min)} minutes to stay under ${pct(r.limit)} risk.`}</b></p>
       ${c.cancellation_risk === null ? "<p>Delays only: cancellation risk is unavailable.</p>" : ""}
       ${o ? `<p><b>What happened: ${o.missed === null ? "not recorded" : o.missed ? "missed" : "made it"}.</b>

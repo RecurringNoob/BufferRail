@@ -2,13 +2,16 @@ import sys
 from datetime import date
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import backtest, ingest, make_sample_data  # noqa: E402
+import common.planner as planner_module  # noqa: E402
 from common.planner import Planner  # noqa: E402
 from common.store import DynamoStore  # noqa: E402
+from engine.risk import Connection, Series, assess_connection, assess_trip  # noqa: E402
 
 LEGS = [{"train": "90001", "from": "AAA", "to": "BBB"}, {"train": "90002", "from": "BBB", "to": "DDD"}]
 
@@ -84,3 +87,32 @@ def test_dynamo_reload_removes_stale_rows(tmp_path, files, monkeypatch):
         store.put_all(ingest.build(prepared(tmp_path, moved(old, "90003", 45), moved(new, "90003", 45))))
         assert [sk for sk, _ in store.query("departures", "ST#BBB")] == [
             "DEP#1210#90001", "DEP#1300#90002", "DEP#1545#90003"]
+
+
+def test_backtest_picks_pairs_from_earlier_data_only(tmp_path, files):
+    old, new = files
+    later = new[new.train_number == "90003"].assign(train_number="90009")  # starts after the test month
+    res = backtest.run(prepared(tmp_path, old, pd.concat([new, later])), ["BBB"], "2026-01")
+    assert len(res) and "90009" not in set(res.train_b)
+
+
+@pytest.mark.parametrize("limit", [0.06, 0.10, 0.30])
+def test_calibrated_buffer_keeps_shown_risk_within_limit(limit):
+    delays = np.arange(200)
+    a, b = Series(np.arange(200), delays, delays), Series(np.arange(200), delays * 0, delays * 0)
+    cal = planner_module.CALIBRATION
+    buffer = assess_connection(Connection(a, b, 30.0), 10, limit, calibration=cal).buffer_min
+    assert assess_connection(Connection(a, b, buffer), 10, limit, calibration=cal).p_miss <= limit
+    assert assess_connection(Connection(a, b, buffer - 1), 10, limit, calibration=cal).p_miss > limit
+
+
+def test_calibration_floor_and_single_connection_trip():
+    days = np.arange(100)
+    zero = Series(days, days * 0, days * 0)
+    cal = planner_module.CALIBRATION
+    c = Connection(zero, zero, 600.0, p_cancel=0.02)
+    r = assess_connection(c, 10, 0.03, calibration=cal)
+    assert r.buffer_min is None and 0.04 < r.p_delay < 0.06
+    trip = assess_trip([c], 10, calibration=cal)
+    assert trip.p_success == pytest.approx(1 - trip.connections[0].p_miss)
+    assert trip.ci_low <= trip.p_success <= trip.ci_high

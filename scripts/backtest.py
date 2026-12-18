@@ -12,6 +12,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "services"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import common.planner as planner_module  # noqa: E402
 from common.planner import FAILED, RAN, BadRequest, Planner  # noqa: E402
 from engine.risk import assess_connection  # noqa: E402
 from ingest import build, load, prepare  # noqa: E402
@@ -60,8 +61,9 @@ def run(df, stations, month, m=10.0, max_pairs=300, limit=0.10):
     planner = Planner(build(df))
     first = pd.Timestamp(f"{month}-01")
     pairs = []
+    past = df[df.start_date < first]  # choose pairs from what was known: later trains have no history to use
     for station in stations:
-        for ha, hb, *_ in pairs_at(df, station, m, max_pairs, rng):
+        for ha, hb, *_ in pairs_at(past, station, m, max_pairs, rng):
             a, b = str(ha.train_number.iloc[0]), str(hb.train_number.iloc[0])
             pairs.append((station, {"train": a, "from": planner.train(a)["stops"][0][0], "to": station},
                           {"train": b, "from": station, "to": planner.train(b)["stops"][-1][0]}))
@@ -91,7 +93,8 @@ def run(df, stations, month, m=10.0, max_pairs=300, limit=0.10):
                 y = outcome(planner, a, b, m)
                 if y is None:
                     continue
-                r = assess_connection(conn, m, limit, n_boot=1)
+                r = assess_connection(conn, m, limit, n_boot=1, calibration=planner_module.CALIBRATION)
+                raw = assess_connection(conn, m, limit, n_boot=1)
                 ind = assess_connection(conn, m, limit, min_pairs=10**9, n_boot=1)
                 mean = float(conn.a.arr.mean() - max(conn.b.dep.mean(), 0) > slack - m)
                 broke = np.nan
@@ -100,7 +103,8 @@ def run(df, stations, month, m=10.0, max_pairs=300, limit=0.10):
                     broke = float(outcome(planner, a, with_buffer, m))
                 cases.append(dict(day=day, station=station, train_a=a["train"], train_b=b["train"],
                                   slack=slack, hour=a["arr"] % 1440 // 60, method=r.method, y=float(y),
-                                  model=r.p_miss, independent=ind.p_miss,
+                                  model=r.p_miss, uncalibrated=raw.p_miss, independent=ind.p_miss,
+                                  buffer=np.nan if r.buffer_min is None else r.buffer_min,
                                   train_mean=np.clip(mean, 0.01, 0.99), broke=broke, cutoff=lo))
         for c in cases:
             seen = bins.get(c["slack"] // 15)
@@ -156,7 +160,7 @@ def report(res):
     base = y.mean()
     lines = [f"held-out connections {len(res)}, days {res.day.nunique()}, base miss rate {base:.3f}",
              f"{'':14}{'Brier':>8}{'skill':>8}{'logloss':>9}{'ECE':>7}"]
-    for k in ("model", "independent", "slack_bin", "train_mean"):
+    for k in ("model", "uncalibrated", "independent", "slack_bin", "train_mean"):
         p = res[k].to_numpy()
         q = np.clip(p, 0.001, 0.999)
         brier = np.mean((p - y) ** 2)
@@ -173,6 +177,8 @@ def report(res):
     lines.append(f"at 10% threshold: precision {y[flag].mean() if flag.any() else float('nan'):.3f}, "
                  f"recall {flag[y == 1].mean() if y.any() else float('nan'):.3f}")
     lines.append(f"buffer check: broken on {res.broke.mean():.1%} of held-out cases (target 10% or less)")
+    lines.append(f"advised gap: median {res.buffer.median():.0f} min, none possible for "
+                 f"{res.buffer.isna().mean():.1%} of cases")
     lines.append("reliability (predicted, observed, n):")
     which = np.minimum((res.model * 10).astype(int), 9)
     for b, g in res.groupby(which):
@@ -185,18 +191,22 @@ if __name__ == "__main__":
     ap.add_argument("patterns", nargs="+")
     ap.add_argument("--stations", required=True)
     ap.add_argument("--month", required=True)
-    ap.add_argument("--out", default="docs/results", help="folder for the report and reliability plot")
+    ap.add_argument("--out", default="docs/results", help="folder for the report, plot and per-case CSV")
+    ap.add_argument("--no-season", action="store_true", help="experiment: use all months, not only Nov to Feb")
     args = ap.parse_args()
+    if args.no_season:
+        planner_module.SEASON = set()
     stations = args.stations.upper().split(",")
     res = run(prepare(load(args.patterns, stations)), stations, args.month)
     text = report(res)
     if not res.empty:
         text += "\n" + slices(res)
-    name = f"{args.month}-{'-'.join(stations)}"
+    name = f"{args.month}-{'-'.join(stations)}" + ("-no-season" if args.no_season else "")
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / f"backtest-{name}.txt").write_text(text + "\n", encoding="utf-8")
     if not res.empty:
+        res.to_csv(out / f"cases-{name}.csv", index=False, float_format="%.4f")
         plot(res, out / f"reliability-{name}.png", f"{args.month} {', '.join(stations)}")
     print(text)
     print(f"written to {out}")

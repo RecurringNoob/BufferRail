@@ -75,12 +75,36 @@ def _cap(x: np.ndarray) -> np.ndarray:
     return x if len(x) <= CAP else np.random.default_rng(0).choice(x, CAP, replace=False)
 
 
-def _buffer(x: np.ndarray, m: float, limit: float, q: float) -> float | None:
+def calibrate(p: float, calibration) -> float:
+    """Logistic correction of a delay-only miss probability; calibration = (intercept, slope) or None."""
+    if calibration is None:
+        return p
+    a, b = calibration
+    z = min(max(p, 0.01), 0.99)
+    return float(1.0 / (1.0 + np.exp(-(a + b * np.log(z / (1 - z))))))
+
+
+def _uncalibrate(p: float, calibration) -> float | None:
+    """Largest raw probability that is shown as `p` or less. None if nothing is shown that low."""
+    if calibration is None:
+        return p
+    if p < calibrate(0.0, calibration):
+        return None
+    if p >= calibrate(1.0, calibration):
+        return 1.0
+    a, b = calibration
+    return float(1.0 / (1.0 + np.exp(-(np.log(p / (1 - p)) - a) / b)))
+
+
+def _buffer(x: np.ndarray, m: float, limit: float, q: float, calibration=None) -> float | None:
     """Smallest slack keeping total miss risk <= limit. Exact, since risk is monotone in slack."""
     if q >= limit:
         return None  # cancellation risk alone breaks the limit
     allowed = 1.0 - (1.0 - limit) / (1.0 - q)  # delay-only risk we can afford
-    level = round(1.0 - allowed, 12)
+    raw = _uncalibrate(allowed, calibration)
+    if raw is None:
+        return None
+    level = round(1.0 - raw, 12)
     return float(max(m + np.quantile(x, level, method="inverted_cdf"), m))
 
 
@@ -108,27 +132,45 @@ def _core(c: Connection, m, limit, min_pairs, n_boot, rng):
     return dict(x=x, ok=None, common=None, p=p, lo=float(lo), hi=float(hi), n=n, method="independent")
 
 
-def _risk(c: Connection, core, m, limit, min_pairs) -> ConnectionRisk:
+def _risk(c: Connection, core, m, limit, min_pairs, calibration=None) -> ConnectionRisk:
     q = c.p_cancel
+    p, lo, hi = (calibrate(core[k], calibration) for k in ("p", "lo", "hi"))
     return ConnectionRisk(
-        p_miss=_combine(core["p"], q), ci_low=_combine(core["lo"], q), ci_high=_combine(core["hi"], q),
-        p_delay=core["p"], p_cancel=q, n_paired=core["n"], method=core["method"],
-        low_data=core["n"] < min_pairs, buffer_min=_buffer(core["x"], m, limit, q),
+        p_miss=_combine(p, q), ci_low=_combine(lo, q), ci_high=_combine(hi, q),
+        p_delay=p, p_cancel=q, n_paired=core["n"], method=core["method"],
+        low_data=core["n"] < min_pairs, buffer_min=_buffer(core["x"], m, limit, q, calibration),
     )
 
 
 def assess_connection(c: Connection, min_transfer: float = 10.0, limit: float = 0.10,
-                      min_pairs: int = 30, n_boot: int = 2000, seed: int = 0) -> ConnectionRisk:
+                      min_pairs: int = 30, n_boot: int = 2000, seed: int = 0, calibration=None) -> ConnectionRisk:
     rng = np.random.default_rng(seed)
-    return _risk(c, _core(c, min_transfer, limit, min_pairs, n_boot, rng), min_transfer, limit, min_pairs)
+    return _risk(c, _core(c, min_transfer, limit, min_pairs, n_boot, rng), min_transfer, limit, min_pairs,
+                 calibration)
 
 
 def assess_trip(conns: list[Connection], min_transfer: float = 10.0, limit: float = 0.10,
-                min_pairs: int = 30, n_boot: int = 2000, seed: int = 0) -> TripRisk:
+                min_pairs: int = 30, n_boot: int = 2000, seed: int = 0, calibration=None) -> TripRisk:
     """All connections must hold on the same service date. Seeded: same inputs, same answer."""
     rng = np.random.default_rng(seed)
     cores = [_core(c, min_transfer, limit, min_pairs, n_boot, rng) for c in conns]
     risks = [_risk(c, k, min_transfer, limit, min_pairs) for c, k in zip(conns, cores)]
+
+    def result(success, lo, hi, n_dates, method):
+        if calibration is None:
+            return TripRisk(risks, success, lo, hi, n_dates, method)
+        # Correct each connection, keeping the dependence between legs that the raw estimate found.
+        shown = [_risk(c, k, min_transfer, limit, min_pairs, calibration) for c, k in zip(conns, cores)]
+        before = float(np.prod([1 - r.p_miss for r in risks]))
+        after = float(np.prod([1 - r.p_miss for r in shown]))
+        if before > 0:
+            success, lo, hi = (v * after / before for v in (success, lo, hi))
+        else:
+            success = after
+            lo, hi = (float(np.prod([1 - getattr(r, k) for r in shown])) for k in ("ci_high", "ci_low"))
+        success = min(success, min(1 - r.p_miss for r in shown))
+        return TripRisk(shown, success, min(lo, success), max(min(hi, 1.0), success), n_dates, method)
+
     paired = [k for k in cores if k["method"] == "paired"]
     surv_other = 1.0  # independent legs and cancellations multiply in
     for c, k in zip(conns, cores):
@@ -136,7 +178,7 @@ def assess_trip(conns: list[Connection], min_transfer: float = 10.0, limit: floa
         if k["method"] != "paired":
             surv_other *= (1.0 - k["p"])
     if not paired:
-        return TripRisk(risks, surv_other, float(np.prod([1 - r.ci_high for r in risks])), float(np.prod([1 - r.ci_low for r in risks])), 0, "independent")
+        return result(surv_other, float(np.prod([1 - r.ci_high for r in risks])), float(np.prod([1 - r.ci_low for r in risks])), 0, "independent")
     dates = paired[0]["common"]
     for k in paired[1:]:
         dates = np.intersect1d(dates, k["common"], assume_unique=True)
@@ -144,11 +186,11 @@ def assess_trip(conns: list[Connection], min_transfer: float = 10.0, limit: floa
         s = surv_other
         for k in paired:
             s *= (1.0 - k["p"])
-        return TripRisk(risks, s, float(np.prod([1 - r.ci_high for r in risks])), float(np.prod([1 - r.ci_low for r in risks])), len(dates), "independent")
+        return result(s, float(np.prod([1 - r.ci_high for r in risks])), float(np.prod([1 - r.ci_low for r in risks])), len(dates), "independent")
     ok = np.ones(len(dates), dtype=bool)
     for k in paired:
         ok &= k["ok"][np.searchsorted(k["common"], dates)]
     boots = ok[rng.integers(0, len(dates), (n_boot, len(dates)))].mean(axis=1)
     lo, hi = np.percentile(boots, [2.5, 97.5])
     method = "paired" if all(k["method"] == "paired" for k in cores) else "mixed"
-    return TripRisk(risks, float(ok.mean()) * surv_other, float(lo) * surv_other, float(hi) * surv_other, len(dates), method)
+    return result(float(ok.mean()) * surv_other, float(lo) * surv_other, float(hi) * surv_other, len(dates), method)

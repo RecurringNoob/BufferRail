@@ -11,6 +11,9 @@ RAN, FAILED = 0, 1
 SEASON = {11, 12, 1, 2}
 MIN_SEASON, MIN_STATUS = 30, 20
 LOOK_BACK, LOOK_AHEAD, MAX_CANDIDATES = 360, 1440, 20
+# Logistic correction of delay risk (intercept, slope), fitted on the December 2025 backtest at CNB
+# (1,391 cases). Refit if the model changes. Never fit it on January 2026, which is the held-out test.
+CALIBRATION = (-0.2655, 0.5839)
 
 
 class BadRequest(ValueError):
@@ -142,7 +145,7 @@ class Planner:
         seed = zlib.crc32(json.dumps([req, meta["data_version"], cutoff], sort_keys=True).encode())
         built = [self.connection(a, b, i == 0, day.toordinal(), cutoff) for i, (a, b) in enumerate(zip(legs, legs[1:]))]
         try:
-            trip = assess_trip([c for c, _ in built], m, limit, seed=seed)
+            trip = assess_trip([c for c, _ in built], m, limit, seed=seed, calibration=CALIBRATION)
         except ValueError as e:
             raise BadRequest(str(e)) from e
 
@@ -188,7 +191,7 @@ class Planner:
             if not len(arrival.arr):
                 continue
             try:
-                r = assess_connection(conn, m, limit, seed=seed, n_boot=500)
+                r = assess_connection(conn, m, limit, seed=seed, n_boot=500, calibration=CALIBRATION)
             except ValueError:
                 continue
             out.append(dict(train=leg["train"], name=leg["name"], departs=clock(leg["dep"]),
