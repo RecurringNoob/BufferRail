@@ -1,8 +1,11 @@
 # Fog Mode architecture plan
 
-Dec 17, 2026. Describes the target design and how far the code (commit `e0c01af`) has got.
-Status: **Built** (in the repository and exercised on synthetic data), **Partial**, **Planned**.
-Nothing has been run on real delay data or deployed to AWS yet.
+Dec 17, 2026, updated Dec 18. Describes the target design and how far the code has got.
+Status: **Built** (in the repository and tested), **Partial**, **Planned**.
+Backtests have been run on real delay data at CNB (Nov and Dec 2025, Nov 2026). `web/config.js` holds a
+deployed API URL (committed Dec 18); this document has not checked it, and the deployed code needs the
+latest engine and planner for the `current` field to work. What was tried to improve the predictions, and what held up, is in
+[model-experiments.md](model-experiments.md).
 
 ## Scope
 
@@ -13,7 +16,7 @@ single-train delay predictor.
 | Tier | Scope |
 | --- | --- |
 | Must build | Per-connection and whole-trip risk with an interval; recommended buffer (default limit 10%); ranked alternatives; replay of a January 2026 date; preset trips chosen from data before January 2026 |
-| If time allows | Fog conditioning; Bedrock trip parsing and explanations; Step Functions pipeline; live-status adapter |
+| If time allows | Bedrock trip parsing and explanations; Step Functions pipeline; live-status adapter. Fog conditioning was tested on three sets and did not help, so it is not planned |
 | Cut | Alerts and watches, circuit breaker, Athena, gradient-boosted comparison |
 | Out of scope | Booking, PNR, fares, seat availability, flights, native app, SMS |
 
@@ -59,8 +62,9 @@ only parses and words.
 | Store: local file or DynamoDB | `services/common/store.py` | Built |
 | API | `services/api/handler.py` | Built: health, stations, assess, replay. `/v1/parse` planned |
 | Ingest | `scripts/ingest.py` | Partial: no versioning or S3 |
-| Backtest | `scripts/backtest.py` | Built: scores the served path; not yet run on real data |
-| Frontend | `web/` | Partial: static HTML, two legs, no presets. Hosted on Amplify by manual upload |
+| Backtest | `scripts/backtest.py` | Built: scores the served path; run on real data at CNB. Options `--half-life`, `--no-calibration`, `--report-stops` |
+| Experiments | `scripts/fog_test.py`, `fog_transfer.py`, `recent_test.py`, `eda_features.py` | Built: negative results and feature analysis, see [model-experiments.md](model-experiments.md) |
+| Frontend | `web/` | Partial: static HTML, up to four legs, three CNB presets with one-click assess and replay, optional field for the train's current delay. Hosted on Amplify by manual upload |
 | Infrastructure | `infra/` (CDK, Python) | Partial: synthesizes, not deployed |
 | S3 lake, `fog_state` table | `infra/` | Created by the stack, unused |
 | CI (GitHub Actions) | none | Planned |
@@ -84,16 +88,29 @@ time `m`, fails on delay when `arrival_delay_A - max(departure_delay_B, 0) > s -
 6. **Calibration:** delay risk is corrected by a two-parameter logistic fit on the November and
    December 2025 backtests (CNB only), before cancellation risk is added. The buffer uses the same
    correction. Shown delay risk stays between about 2% and 96%. A fit on one month alone made the
-   other month worse, so the correction is mild (slope 0.86) and is not a fix for December. January
-   2026 is not used in the fit.
+   other month worse, so the correction is mild (slope 0.86). It does not improve probability scores on
+   a new winter (Nov 2026: Brier 0.0775 against 0.0750 without it); it is kept because it holds the
+   advised gap closer to target (9.3% broken against 11.6%, mean of three test sets). January 2026 is not
+   used in the fit.
 7. **Alternatives:** trains leaving X from 6 hours before to 24 hours after A's scheduled
    arrival (20 scored, 6 returned), within-limit ones first by likely arrival.
 
 The draw is seeded from the request, data version and replay cutoff, so answers repeat.
 
-Planned, not built: category and region fallback weighted by `n / (n + k)`, and fog weighting of
-historical dates using the same fog definition for history and forecast. Fog stays only if it
-improves December results.
+8. **Reported delay (optional).** If the traveller says how late their train already is at an earlier stop,
+   train A's arrival delays at the junction become that delay plus what the train added or lost between the
+   two stops on each past date (at least 20 past runs needed, else the report is ignored). Only the first
+   connection uses it, and the correction in step 6 is not applied. In the backtest, with the report taken
+   from the run's actual delay 3 or 6 stops before the junction, Brier improves by 0.026 to 0.039, including
+   0.027 and 0.029 on Nov 2026. Weakness: the onward train's delays come from other dates, so a disruption
+   that hits both trains at once makes the risk look too high.
+9. **Recency weighting (optional, off).** `HALF_LIFE` in the planner makes recent dates count more. It helped in
+   2025 and not on Nov 2026, so it is off.
+
+Tested and not built: fog conditioning (weather from Open-Meteo reanalysis; no gain on Dec 2025, Nov 2025 or
+Dec 2026), recent junction delays, per-feature models (see [model-experiments.md](model-experiments.md)).
+Planned, not built: category and region fallback weighted by `n / (n + k)`; pooling per-train tails toward
+the category, since the 90th percentile of a train is unstable between months.
 
 ## Data
 
@@ -131,7 +148,7 @@ Every item is `{pk, sk, d: <JSON string>}`.
 
 | Route | Purpose | Status |
 | --- | --- | --- |
-| `POST /v1/assess` | `date`, `legs` (2 to 4), `min_transfer`, `limit` | Built |
+| `POST /v1/assess` | `date`, `legs` (2 to 4), `min_transfer`, `limit`, optional `current` (`station`, `delay_min` for the first train). The response carries `current_report` (`used`, `history_days`) | Built |
 | `GET /v1/replay` | Same assessment from earlier events only, plus outcome | Built, has look-ahead (below) |
 | `GET /v1/stations?q=` | Search by code or name | Built |
 | `GET /v1/health` | Data version and range | Built |

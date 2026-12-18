@@ -132,3 +132,47 @@ def test_recency_weights_follow_the_trip_date_and_default_to_off(tmp_path, files
     assert np.allclose(s.w, 0.5 ** (np.maximum(age, 0) / 30.0)) and s.w.max() <= 1.0
     weighted = planner.assess(req)[0]["connections"][0]
     assert 0.0 <= weighted["p_miss"] <= 1.0 and weighted["interval"][0] <= weighted["p_miss"] <= weighted["interval"][1]
+
+
+def current(delay, station="AAA"):
+    return {"station": station, "delay_min": delay}
+
+
+def test_reported_delay_moves_the_risk_and_skips_the_correction(tmp_path, files):
+    old, new = files
+    planner = Planner(ingest.build(prepared(tmp_path, old, new)))
+    req = {"date": "2026-12-22", "legs": LEGS}
+    none = planner.assess(req)[0]
+    late = planner.assess({**req, "current": current(150)})[0]
+    on_time = planner.assess({**req, "current": current(0)})[0]
+    assert none["current_report"] is None
+    assert late["current_report"]["used"] and late["current_report"]["history_days"] >= planner_module.MIN_REPORT
+    assert on_time["connections"][0]["p_miss"] < none["connections"][0]["p_miss"] < late["connections"][0]["p_miss"]
+    assert late["connections"][0]["p_miss"] > 0.7  # 150 min late with 60 min of slack; the onward train is late on some of those days too
+    # no correction on a conditional estimate: the shown risk equals the raw engine's
+    a = planner.leg(LEGS[0], on=date(2026, 12, 22))
+    b = planner.leg(LEGS[1], earliest=a["arr"])
+    rs = planner.report_series(a, current(0), date(2026, 12, 22).toordinal(), None)
+    conn, _ = planner.connection(a, b, True, date(2026, 12, 22).toordinal(), None, rs)
+    raw = assess_connection(conn, 10.0, 0.10, n_boot=500).p_miss
+    assert on_time["connections"][0]["p_miss"] == pytest.approx(raw, abs=0.05)
+    assert on_time["alternatives"]  # alternatives are built from the same conditional arrival
+
+
+def test_report_is_ignored_when_history_is_too_thin(tmp_path, files, monkeypatch):
+    old, new = files
+    planner = Planner(ingest.build(prepared(tmp_path, old, new)))
+    req = {"date": "2026-12-22", "legs": LEGS}
+    monkeypatch.setattr(planner_module, "MIN_REPORT", 10 ** 6)
+    said = planner.assess({**req, "current": current(150)})[0]
+    assert said["current_report"]["used"] is False and said["current_report"]["history_days"] == 0
+    assert said["connections"][0]["p_miss"] == planner.assess(req)[0]["connections"][0]["p_miss"]
+
+
+@pytest.mark.parametrize("bad", [current(150, "CCC"), current(150, "ZZZ"), current(150, "BBB"),
+                                 {"station": "AAA"}, {"station": "AAA", "delay_min": "soon"}, current(5000)])
+def test_bad_reports_are_rejected(tmp_path, files, bad):
+    old, new = files
+    planner = Planner(ingest.build(prepared(tmp_path, old, new)))
+    with pytest.raises(planner_module.BadRequest):
+        planner.assess({"date": "2026-12-22", "legs": LEGS, "current": bad})

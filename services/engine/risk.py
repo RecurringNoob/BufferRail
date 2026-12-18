@@ -134,8 +134,10 @@ def _core(c: Connection, m, limit, min_pairs, n_boot, rng):
         miss = x > thr
         wt = None
         if c.a.w is not None or c.b.w is not None:
-            one = np.ones(n)
-            wt = np.sqrt((c.a.w[ia] if c.a.w is not None else one) * (c.b.w[ib] if c.b.w is not None else one))
+            if c.a.w is None or c.b.w is None:  # only one side is weighted: those are the date weights
+                wt = (c.a.w[ia] if c.a.w is not None else c.b.w[ib])
+            else:  # both are: equal when built from the same dates, geometric mean otherwise
+                wt = np.sqrt(c.a.w[ia] * c.b.w[ib])
         if wt is None:
             p = float(miss.mean())
             boots = miss[rng.integers(0, n, (n_boot, n))].mean(axis=1)

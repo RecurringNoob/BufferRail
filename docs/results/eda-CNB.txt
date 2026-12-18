@@ -1,0 +1,102 @@
+station CNB: 41870 runs with an arrival delay, 444 trains, 2025-02-08 to 2026-12-16
+overall: late30 0.403, late60 0.247, mean 54.0 min, p95 250 min
+
+A1 by category
+                n     mean    p50     p95  late30  late60
+category                                                 
+SUF       13798.0   51.413   24.0  218.15   0.437   0.238
+MEX       11276.0   42.300   13.0  191.25   0.349   0.213
+PAS        4549.0   46.065   32.0  142.00   0.528   0.302
+(empty)    2714.0  121.214   21.0  494.35   0.464   0.394
+RAJ        2657.0   39.601   14.0  193.20   0.263   0.157
+VNDB       2414.0   23.965    9.0  116.35   0.148   0.091
+SHT        1172.0   16.642    2.0   97.25   0.110   0.073
+MEMU       1044.0   56.642   51.0  140.00   0.681   0.434
+TOD        1043.0  205.171  123.0  640.70   0.829   0.698
+GBR         662.0   64.719   20.0  256.75   0.438   0.298
+AMTB        259.0  120.429   15.0  560.60   0.402   0.324
+DRNT        136.0   36.110   29.0   91.00   0.485   0.154
+TEJ         115.0    7.574   -2.0   73.00   0.096   0.061
+
+A2 by train number family (first digit)
+              n     mean    p50     p95  late30  late60
+family                                                 
+1       25301.0   43.923   17.0  193.00   0.369   0.211
+2        7894.0   47.146   14.0  239.35   0.319   0.195
+6        3355.0   52.256   41.0  147.30   0.613   0.364
+0        2362.0  207.605  134.5  572.00   0.768   0.666
+5        2238.0   41.718   27.0  132.15   0.473   0.272
+8         720.0   24.940    1.0  158.05   0.115   0.086
+
+A3 by scheduled arrival hour
+             n    mean   p50    p95  late30  late60
+hb                                                 
+18-24  13746.0  60.258  18.0  322.0   0.391   0.253
+00-06  11216.0  51.718  20.0  222.0   0.395   0.226
+06-12   9247.0  44.516  12.0  206.7   0.354   0.214
+12-18   7661.0  57.493  29.0  218.0   0.493   0.307
+
+A4 by weekday (0 = Monday)
+          n    mean   p50     p95  late30  late60
+dow                                              
+4    6327.0  54.049  18.0  265.40   0.404   0.249
+3    6182.0  52.136  19.0  238.95   0.393   0.239
+0    6044.0  56.387  20.0  262.70   0.406   0.247
+2    5926.0  54.018  20.0  240.75   0.416   0.248
+1    5864.0  58.548  21.0  270.70   0.427   0.269
+5    5837.0  53.633  20.0  234.20   0.408   0.255
+6    5690.0  49.016  16.0  229.00   0.366   0.221
+
+A5 by month
+              n    mean   p50     p95  late30  late60
+month                                                
+2026-11  5917.0  61.023  26.0  256.60   0.468   0.284
+2026-10  4241.0  54.573  21.0  236.00   0.414   0.246
+2026-12  2658.0  40.813  17.0  156.15   0.351   0.193
+2025-10  2573.0  52.446  19.0  222.80   0.408   0.232
+2025-07  2569.0  40.178  13.0  188.00   0.322   0.180
+2025-05  2562.0  46.894  18.0  183.90   0.374   0.220
+2025-08  2559.0  47.116  13.0  251.30   0.332   0.210
+2025-09  2485.0  36.326   9.0  171.80   0.273   0.150
+2025-11  2476.0  48.927  19.0  191.00   0.401   0.235
+2025-06  2457.0  40.406  16.0  165.20   0.348   0.187
+2025-04  2400.0  34.328   9.0  178.05   0.270   0.156
+2026-01  2346.0  72.433  32.0  314.00   0.515   0.355
+2025-03  2342.0  54.727  21.0  254.90   0.414   0.245
+2025-12  2259.0  97.336  39.0  399.10   0.553   0.420
+2025-02  1491.0  87.049  43.0  343.50   0.582   0.416
+
+B  train history stability (per-train statistic in period 1 against period 2; trains need 15+ runs in each)
+ Nov against Dec 2025
+  late30    60 trains  corr 0.64  (rank 0.51)
+  mean      60 trains  corr 0.68  (rank 0.12)
+  p90       60 trains  corr 0.19  (rank -0.13)
+ Nov against Dec 2026
+  late30    75 trains  corr 0.87  (rank 0.85)
+  mean      75 trains  corr 0.80  (rank 0.82)
+  p90       75 trains  corr 0.68  (rank 0.77)
+ Nov-Dec 2025 against Nov-Dec 2026 (different winters)
+  late30    76 trains  corr 0.68  (rank 0.61)
+  mean      76 trains  corr 0.85  (rank 0.44)
+  p90       76 trains  corr 0.50  (rank 0.17)
+ first half against second half of each month (same winter, close in time)
+  late30   139 trains  corr 0.90  (rank 0.89)
+  mean     139 trains  corr 0.90  (rank 0.72)
+  p90      139 trains  corr 0.62  (rank 0.49)
+
+C  persistence: today's delay against the same train's previous run (consecutive days only)
+  raw corr 0.71; after removing each train's mean 0.44 (26046 pairs of consecutive runs)
+  mean of previous 7 runs against today, after removing the train mean: 0.34 (40561 runs)
+
+D  shared day effect at the station
+  days with 10+ runs: 436; share of delay variance (train means removed) explained by the day: 0.11
+  autocorrelation of the daily share of runs 30+ min late, lag 1: 0.80
+  autocorrelation of the daily share of runs 30+ min late, lag 7: 0.49
+
+E  delay already carried upstream against delay at the station (same run)
+  1 stop(s) before: 35241 runs, corr 0.94, R2 from upstream delay 0.89 against 0.42 from the train's own mean; slope 1.01 min per min
+      of runs already 30+ min late 1 stop(s) before: 0.78 are 30+ late at the station; of runs under 10 min late: 0.10
+  3 stop(s) before: 29186 runs, corr 0.88, R2 from upstream delay 0.78 against 0.46 from the train's own mean; slope 1.06 min per min
+      of runs already 30+ min late 3 stop(s) before: 0.73 are 30+ late at the station; of runs under 10 min late: 0.18
+  6 stop(s) before: 22949 runs, corr 0.79, R2 from upstream delay 0.63 against 0.47 from the train's own mean; slope 1.06 min per min
+      of runs already 30+ min late 6 stop(s) before: 0.68 are 30+ late at the station; of runs under 10 min late: 0.26

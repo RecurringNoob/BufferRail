@@ -48,6 +48,25 @@ Shared service dates for connecting pairs (10 to 190 min scheduled slack), each 
 
 The engine merges both sources, so real pair counts should be at least the older figures. Enough pairs exist for demo trips.
 
+## Feature analysis at CNB (`scripts/eda_features.py`, Dec 18)
+
+41,870 runs with an arrival delay, 444 trains, Feb 2025 to Dec 16 2026. 40.3% of runs are 30+ minutes late
+(median 20 min, 95th percentile 250 min). Full table of findings: [model-experiments.md](model-experiments.md).
+
+- **Category:** very different delay profiles (30+ late: VNDB 15%, RAJ 26%, MEX 35%, SUF 44%, PAS 53%, MEMU 68%,
+  TOD 83%; 2,714 rows have no category and a mean delay of 121 min). Each train's own history already
+  carries this.
+- **Month:** 30+ late share is 40% in Nov 2025, 55% in Dec 2025, 52% in Jan 2026, 47% in Nov 2026 and 35% in
+  Dec 2026 (to Dec 16); the April to September months run 27% to 37%.
+- **Hour and weekday:** flat, except arrivals 12:00 to 18:00 (49% against 35 to 40%) and Sundays (37% against 39 to 43%).
+- **Train history:** the late share is stable (0.90 between halves of a month, 0.68 across winters); the 90th
+  percentile is not (0.19 Nov against Dec 2025, 0.50 across winters).
+- **Persistence:** a train's delay against its previous run, train average removed: 0.44. Mean of the previous 7
+  runs: 0.34. The day explains 11% of delay variance; the daily late share has lag-1 autocorrelation 0.80.
+- **Upstream delay:** R² for the delay at CNB is 0.89 from the delay 1 stop before, 0.78 from 3 stops before and 0.63
+  from 6 stops before, against 0.42 to 0.47 from the train's own average. Slope about 1.0. This led to the
+  reported-delay input.
+
 ## Not yet checked
 
 - Iowa Mesonet (METAR) is not on this workspace's allowed domains. Check winter coverage near the main junctions from your machine.

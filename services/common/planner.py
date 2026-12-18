@@ -10,6 +10,7 @@ from engine.risk import Connection, Series, assess_connection, assess_trip
 RAN, FAILED = 0, 1
 SEASON = {11, 12, 1, 2}
 MIN_SEASON, MIN_STATUS = 30, 20
+MIN_REPORT = 20  # past runs that must carry both stops before a reported delay is used
 LOOK_BACK, LOOK_AHEAD, MAX_CANDIDATES = 360, 1440, 20
 # Logistic correction of delay risk (intercept, slope), fitted on the November and December 2025
 # backtests at CNB (3,037 cases). A fit on one month alone hurt the other (December fit scored on
@@ -99,6 +100,10 @@ class Planner:
         day_off = offset // 1440
         rows = [(d, v) for d, v, s in zip(h["d"], h[field], h["s"])
                 if s == RAN and v is not None and (cutoff is None or d + day_off < cutoff)] if h else []
+        return self._series_from(rows, leg, trip_day)
+
+    def _series_from(self, rows, leg, trip_day):
+        """(date, delay) rows to a Series: winter filter, alignment to the trip date, optional recency weights."""
         season = [r for r in rows if date.fromordinal(r[0]).month in SEASON]
         if date.fromordinal(trip_day).month in SEASON and len(season) >= MIN_SEASON:
             rows = season
@@ -109,6 +114,38 @@ class Planner:
             w = 0.5 ** (np.maximum(trip_day - d, 0) / HALF_LIFE)
         return Series(d, v, v, w)
 
+    def report_series(self, leg, report, trip_day, cutoff):
+        """Arrival delays at the end of `leg`, given that the train is already `report["delay_min"]` late at an
+        earlier stop: that delay plus what the train added or lost between the two stops on each past date.
+        None where fewer than MIN_REPORT past runs have both stops (the report is then not used)."""
+        h_to, h_up = self.history(leg["train"], leg["to"]), self.history(leg["train"], report["station"])
+        if not h_to or not h_up:
+            return None
+        up = {d: (a if a is not None else p) for d, a, p, s in zip(h_up["d"], h_up["a"], h_up["p"], h_up["s"])
+              if s == RAN and (a is not None or p is not None)}
+        day_off = leg["arr_off"] // 1440
+        rows = [(d, report["delay_min"] + v - up[d]) for d, v, s in zip(h_to["d"], h_to["a"], h_to["s"])
+                if s == RAN and v is not None and d in up and (cutoff is None or d + day_off < cutoff)]
+        if len(rows) < MIN_REPORT:
+            return None
+        return self._series_from(rows, leg, trip_day)
+
+    def parse_report(self, req, leg):
+        """The traveller's report on the first leg: {"station": code, "delay_min": minutes} or None."""
+        raw = req.get("current")
+        if raw is None:
+            return None
+        try:
+            station, delay = str(raw["station"]).upper(), float(raw["delay_min"])
+        except (KeyError, TypeError, ValueError) as e:
+            raise BadRequest('current must be {"station": code, "delay_min": number}') from e
+        codes = [x[0] for x in self.train(leg["train"])["stops"]]
+        if not -60 <= delay <= 1440:
+            raise BadRequest("current delay_min must be between -60 and 1440")
+        if station not in codes or codes.index(station) >= codes.index(leg["to"]):
+            raise BadRequest(f"train {leg['train']} does not call at {station} before {leg['to']}")
+        return {"station": station, "delay_min": delay}
+
     def fail_rate(self, leg, station, cutoff):
         """Share of runs that never served the station. None where only the older source has data."""
         h = self.history(leg["train"], station)
@@ -118,13 +155,14 @@ class Planner:
              if n and s in (RAN, FAILED) and (cutoff is None or d < cutoff)]
         return s.count(FAILED) / len(s) if len(s) >= MIN_STATUS else None
 
-    def connection(self, a, b, first, trip_day, cutoff):
+    def connection(self, a, b, first, trip_day, cutoff, a_series=None):
+        """a_series: replaces train A's arrival delays (a reported delay, see report_series)."""
         station = a["to"]
         rates = [self.fail_rate(b, station, cutoff), self.fail_rate(b, b["to"], cutoff)]
         rate_a = self.fail_rate(a, station, cutoff) if first else 0.0
         covered = rate_a is not None and None not in rates
         p = 1 - (1 - (rate_a or 0.0)) * (1 - max(r or 0.0 for r in rates))
-        conn = Connection(self.series(a, station, "a", a["arr_off"], trip_day, cutoff),
+        conn = Connection(a_series if a_series is not None else self.series(a, station, "a", a["arr_off"], trip_day, cutoff),
                           self.series(b, station, "p", b["dep_off"], trip_day, cutoff),
                           float(b["dep"] - a["arr"]), p if covered else 0.0)
         return conn, covered
@@ -152,9 +190,14 @@ class Planner:
 
         meta = self.meta()
         seed = zlib.crc32(json.dumps([req, meta["data_version"], cutoff], sort_keys=True).encode())
-        built = [self.connection(a, b, i == 0, day.toordinal(), cutoff) for i, (a, b) in enumerate(zip(legs, legs[1:]))]
+        report = self.parse_report(req, legs[0])
+        a_series = self.report_series(legs[0], report, day.toordinal(), cutoff) if report else None
+        # A reported delay changes what the history means, so the correction fitted without it is not applied.
+        calibration = CALIBRATION if a_series is None else None
+        built = [self.connection(a, b, i == 0, day.toordinal(), cutoff, a_series if i == 0 else None)
+                 for i, (a, b) in enumerate(zip(legs, legs[1:]))]
         try:
-            trip = assess_trip([c for c, _ in built], m, limit, seed=seed, calibration=CALIBRATION)
+            trip = assess_trip([c for c, _ in built], m, limit, seed=seed, calibration=calibration)
         except ValueError as e:
             raise BadRequest(str(e)) from e
 
@@ -169,10 +212,12 @@ class Planner:
         return dict(
             connections=connections,
             trip=dict(p_success=trip.p_success, interval=[trip.ci_low, trip.ci_high], method=trip.method),
-            alternatives=self.alternatives(legs, day.toordinal(), m, limit, cutoff, seed),
-            limit=limit, min_transfer=m, data=meta), legs
+            alternatives=self.alternatives(legs, day.toordinal(), m, limit, cutoff, seed, a_series, calibration),
+            limit=limit, min_transfer=m, data=meta,
+            current_report=None if report is None else dict(
+                **report, used=a_series is not None, history_days=0 if a_series is None else len(a_series.arr))), legs
 
-    def alternatives(self, legs, trip_day, m, limit, cutoff, seed):
+    def alternatives(self, legs, trip_day, m, limit, cutoff, seed, a_series=None, calibration=CALIBRATION):
         """Other trains for the last connection."""
         a, planned = legs[-2], legs[-1]
         station, dest = a["to"], planned["to"]
@@ -195,12 +240,12 @@ class Planner:
         self._load("delay_stats", [(f"T#{x['train']}", f"S#{s}") for x in found for s in (station, dest)])
         out = []
         for leg in [planned] + found:
-            conn, _ = self.connection(a, leg, len(legs) == 2, trip_day, cutoff)
+            conn, _ = self.connection(a, leg, len(legs) == 2, trip_day, cutoff, a_series if len(legs) == 2 else None)
             arrival = self.series(leg, dest, "a", leg["arr_off"], trip_day, cutoff)
             if not len(arrival.arr):
                 continue
             try:
-                r = assess_connection(conn, m, limit, seed=seed, n_boot=500, calibration=CALIBRATION)
+                r = assess_connection(conn, m, limit, seed=seed, n_boot=500, calibration=calibration)
             except ValueError:
                 continue
             out.append(dict(train=leg["train"], name=leg["name"], departs=clock(leg["dep"]),

@@ -4,12 +4,17 @@ Design: [architecture.md](architecture.md). Finding IDs (F1 to F9) are defined t
 The milestone that decides everything: **a real-data risk number behind a deployed API by the end
 of Dec 18.** Confirm the submission cut-off time before planning Dec 20.
 
-## Done (as of `e0c01af`)
+## Done (updated Dec 18)
 
 - [x] Risk engine with hand-computed unit tests (15 tests pass, including service tests)
 - [x] Planner, API handler, local server, static page
 - [x] Ingest, synthetic sample data, backtest with three baselines and buffer check
 - [x] CDK stack that synthesizes; timetable repository checked
+- [x] Real delay files profiled; backtests run at CNB for Nov and Dec 2025 and Nov 2026 (see `docs/results/`)
+- [x] Prediction experiments: recency weighting, calibration, fog, recent delays, feature analysis ([model-experiments.md](model-experiments.md))
+- [x] Reported-delay input: API field, page field, backtest option; Brier gain of 0.026 to 0.039 on real data
+- [x] CNB presets with one-click assess and replay on the page, and a deployed API URL in `web/config.js` (Utk-858, Dec 18; not checked here)
+- [ ] Not done: redeploy with the reported-delay code, January 2026 run, a preset with a reported delay
 
 ## Step 1: unblock deploy and real data (Dec 17 night to Dec 18 morning)
 
@@ -29,8 +34,8 @@ If the two configs share too few dates per pair, say so early: it changes the de
 
 ## Step 2: make the numbers correct (Dec 18)
 
-Status: F1, F2, F4 and F5 are fixed and tested on synthetic data. The DynamoDB load waits for the
-deploy. The December backtest needs the real files.
+Status: F1, F2, F4 and F5 are fixed and tested. The Nov and Dec 2025 and Nov 2026 backtests have been run on
+the real files at CNB. The DynamoDB load waits for the deploy.
 
 | Task | Files | Done when |
 | --- | --- | --- |
@@ -46,7 +51,9 @@ whole dataset into memory.
 
 ## Step 3: finish the must-build list (Dec 19)
 
-- [ ] Choose preset trips from data before January 2026; add one-click replay to the page
+- [x] Preset trips and one-click replay on the page (three CNB presets)
+- [ ] Redeploy so the API accepts `current`; add a preset that carries a reported delay (for example 60 minutes late)
+      next to the plain one. Check the presets were chosen from data before January 2026
 - [ ] Always keep the planned train in the alternatives (F9)
 - [ ] Align replay outcome and cutoff with the engine (F7); label or fix the trip interval (F8)
 - [ ] Return training cutoff and sources used in each response
@@ -57,8 +64,10 @@ whole dataset into memory.
 
 ## Step 4: only if Step 3 is finished
 
-In order: category and region fallback with tuned `k`; fog conditioning with METAR labels and a
-forecast poller; two more presets; Bedrock parse and explain; Step Functions; live-status adapter.
+In order: pooled tails by category for sparse trains; two more presets; Bedrock parse and explain; Step Functions;
+live-status adapter. Fog conditioning is dropped: three tests found no gain (see model-experiments.md). Next
+model candidate: the same train's previous-run delay as an input (correlation 0.44 after removing the train's
+average), which needs a daily data refresh and a backtest first.
 
 ## Step 5: freeze and submit (Dec 20)
 
@@ -83,9 +92,9 @@ correctness fixes F1 and F5, and the honest calibration report.
 | --- | --- |
 | Too few shared dates per train pair | Independent fallback with a low-data label |
 | One reporting month | Resample by date and state the limit |
-| No fog labels in the delay data | METAR or reanalysis proxy; drop fog if December does not improve |
+| No fog labels in the delay data | Reanalysis weather proxy was tried and did not help; fog is not built |
 | Bedrock not enabled or over quota | Form and template stay the default |
-| Is the newer config still updated daily, and where does it start? | Answer during profiling |
-| Which junctions have a usable METAR nearby? | Check before any fog work |
+| Is the newer config still updated daily, and where does it start? | It starts 2026-10-07 and reaches 2026-12-16 when profiled (no files for Oct 26 and 27). Daily freshness not confirmed |
+| Which junctions have a usable METAR nearby? | No longer needed: fog is not built |
 | Are public datasets and existing libraries allowed by the rules? | Confirm on the event page |
 | Submission cut-off time on Dec 20 | Confirm on the event page |

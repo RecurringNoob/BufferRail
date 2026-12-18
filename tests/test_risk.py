@@ -112,3 +112,9 @@ def test_weighted_independent_fallback_and_trip():
     big = Connection(W(arr * 4, np.tile(w, 4)), W(np.zeros(80), np.tile(w, 4)), 40.0)
     t = assess_trip([big, big])
     assert t.method == "paired" and 0 <= t.ci_low <= t.p_success <= t.ci_high <= 1
+
+
+def test_one_sided_weights_are_used_as_given():
+    w = 0.5 ** (np.arange(79, -1, -1) / 10)
+    one = assess_connection(Connection(W([0] * 40 + [100] * 40, w), S(np.zeros(80)), 40.0))
+    assert one.p_miss == pytest.approx(w[40:].sum() / w.sum())

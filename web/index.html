@@ -149,6 +149,17 @@ tr.planned{background:#fefce8}
     <div class="legs-list" id="legs"></div>
     <datalist id="stations-list"></datalist>
 
+    <div class="form-grid" id="report-row">
+      <div class="field">
+        <label for="cur_station">Already on the first train? Last station it passed (optional)</label>
+        <input id="cur_station" name="cs" list="stations-list" placeholder="e.g. NDLS" autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="cur_delay">Minutes late there (optional)</label>
+        <input id="cur_delay" type="number" name="cd" min="-60" max="1440" placeholder="e.g. 60">
+      </div>
+    </div>
+
     <div class="actions-bar">
       <button type="button" class="btn-ghost" id="add-leg">+ Add onward leg</button>
       <div class="actions-right">
@@ -269,6 +280,8 @@ window.runPreset = (idx, mode) => {
   form.date.value = mode === "replay" ? p.replayDate : p.assessDate;
   form.m.value = 10;
   form.limit.value = 10;
+  form.cs.value = p.current ? p.current.station : "";
+  form.cd.value = p.current ? p.current.delay_min : "";
   renderLegs();
   execute(mode);
 };
@@ -298,6 +311,7 @@ function view(r, happened, replayDate) {
   r.connections.forEach((c, i) => {
     const ok = c.p_miss <= r.limit;
     const o = happened && happened[i];
+    const cr = i === 0 && r.current_report;
     const col = ok ? "var(--go)" : "var(--stop)";
     const adviceCls = ok ? "advice ok" : (c.recommended_slack_min === null ? "advice crit" : "advice");
     h += `<section class="card conn-card ${ok ? "good" : "bad"}">
@@ -311,6 +325,9 @@ function view(r, happened, replayDate) {
           <span class="chip">${c.history_days} paired days (${esc(c.method)})</span>
           ${c.low_data ? `<span class="chip" style="color:var(--warn);border-color:#f59e0b">Low data</span>` : ""}
           ${c.cancellation_risk === null ? `<span class="chip">Delay-only (no cancel history)</span>` : `<span class="chip">Cancel risk: ${pct1(c.cancellation_risk)}</span>`}
+          ${cr ? (cr.used
+            ? `<span class="chip" style="color:var(--go);border-color:var(--go)">Using your report: ${esc(cr.delay_min)} min late at ${esc(cr.station)} (${cr.history_days} past runs)</span>`
+            : `<span class="chip" style="color:var(--warn);border-color:#f59e0b">Your report was not used: too few past runs have both stops</span>`) : ""}
         </div>
       </div>
 
@@ -374,12 +391,20 @@ async function execute(mode) {
   const limitVal = (+form.limit.value || 10) / 100;
   const cleanLegs = legsState.map(l => ({train: l.train.trim(), from: l.from.trim().toUpperCase(), to: l.to.trim().toUpperCase()}));
 
+  const cs = form.cs.value.trim().toUpperCase(), cd = form.cd.value;
+  const reporting = !replay && (cs !== "" || cd !== "");
+  if (reporting && (cs === "" || cd === "")) {
+    out.innerHTML = `<div class="banner-err">To use your train's delay, fill in both the station and the minutes late.</div>`;
+    return;
+  }
+  const current = reporting ? {current: {station: cs, delay_min: +cd}} : {};
+
   out.innerHTML = `<div class="card loading"><div class="spinner"></div><span>${replay ? "Replaying historical runs before " + esc(dateVal) : "Running Monte Carlo connection assessment"}…</span></div>`;
   try {
     const res = replay
       ? await fetch(`${API}/v1/replay?` + new URLSearchParams({date: dateVal, min_transfer: mVal, limit: limitVal, legs: cleanLegs.map(l => `${l.train}:${l.from}:${l.to}`).join(",")}))
       : await fetch(`${API}/v1/assess`, {method: "POST", headers: {"content-type": "application/json"},
-          body: JSON.stringify({date: dateVal, min_transfer: mVal, limit: limitVal, legs: cleanLegs})});
+          body: JSON.stringify({date: dateVal, min_transfer: mVal, limit: limitVal, legs: cleanLegs, ...current})});
     const r = await res.json();
     if (!res.ok) throw new Error(r.detail || "Request failed. Check train numbers, station codes, and date.");
     out.innerHTML = replay ? view(r.known_then, r.outcome, dateVal) : view(r);
