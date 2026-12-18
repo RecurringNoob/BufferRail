@@ -1,85 +1,414 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Fog Mode: will you make your train connection?</title>
-<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;700;900&display=swap" rel="stylesheet">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fog Mode — Winter Train Connection Risk Planner</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Overpass:wght@400;600;700;900&display=swap" rel="stylesheet">
 <style>
-:root{--fog:#e7ebec;--card:#fff;--ink:#1c2730;--board:#ffcb05;--stop:#a9231c;--go:#1b6a44}
+:root{
+  --bg:#eef2f5;--surface:#ffffff;--surface-alt:#f8fafc;--ink:#0f172a;--muted:#475569;
+  --line:#cbd5e1;--board:#ffcb05;--board-ink:#0f172a;--navy:#0f172a;
+  --go:#15803d;--go-bg:#dcfce7;--warn:#b45309;--warn-bg:#fef3c7;--stop:#b91c1c;--stop-bg:#fee2e2;
+  --shadow:0 1px 3px rgba(15,23,42,.07),0 6px 18px rgba(15,23,42,.05);
+}
 *{box-sizing:border-box}
-body{margin:0;background:var(--fog);color:var(--ink);font:16px/1.5 Overpass,system-ui,sans-serif}
-main{max-width:44rem;margin:auto;padding:1rem}
-h1{background:var(--board);border:4px solid var(--ink);border-radius:6px;padding:.6rem 1rem;font-weight:900;text-align:center;margin:0 0 1rem}
-form,section{background:var(--card);border-radius:8px;padding:1rem;margin-bottom:1rem}
-label{display:block;font-weight:700;margin-bottom:.5rem}
-input{font:inherit;padding:.4rem;border:2px solid var(--ink);border-radius:4px;width:100%}
-.leg{display:grid;grid-template-columns:2fr 1fr 1fr;gap:.5rem}
-button{font:inherit;font-weight:700;padding:.5rem 1rem;border:2px solid var(--ink);border-radius:4px;background:var(--board);cursor:pointer}
-.risk{font-size:2.5rem;font-weight:900;line-height:1.1}.bad{color:var(--stop)}.good{color:var(--go)}
-.bar{height:.8rem;background:var(--fog);border-radius:4px;overflow:hidden}.bar i{display:block;height:100%;background:currentColor}
-table{width:100%;border-collapse:collapse;font-size:.9rem}td,th{text-align:left;padding:.3rem;border-top:1px solid var(--fog)}
-.wide{overflow-x:auto}#warn{background:var(--stop);color:#fff;padding:.5rem;font-weight:700;border-radius:4px}
+body{margin:0;background:linear-gradient(180deg,#e2e8f0 0%,var(--bg) 220px);color:var(--ink);font:15px/1.55 Overpass,system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
+.mono{font-family:"JetBrains Mono",ui-monospace,SFMono-Regular,monospace}
+header{background:var(--navy);color:#fff;border-bottom:4px solid var(--board)}
+.wrap{max-width:58rem;margin:auto;padding:1.25rem 1rem}
+.head-row{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;justify-content:space-between}
+.brand{display:flex;align-items:center;gap:.75rem}
+.badge-board{background:var(--board);color:var(--board-ink);font-weight:900;letter-spacing:.04em;text-transform:uppercase;padding:.35rem .7rem;border-radius:6px;font-size:.9rem}
+h1{margin:0;font-size:1.45rem;font-weight:900;letter-spacing:-.01em}
+.subtitle{margin:.25rem 0 0;color:#cbd5e1;font-size:.92rem}
+.status-pill{display:inline-flex;align-items:center;gap:.45rem;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.18);padding:.35rem .7rem;border-radius:999px;font-size:.8rem;color:#e2e8f0}
+.dot{width:8px;height:8px;border-radius:50%;background:#94a3b8}
+.dot.ok{background:#22c55e}
+.dot.err{background:#ef4444}
+
+main{max-width:58rem;margin:auto;padding:1.25rem 1rem 3rem}
+.section-label{font-size:.76rem;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:0 0 .6rem}
+
+.presets{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:.85rem;margin-bottom:1.25rem}
+.preset{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:.9rem;box-shadow:var(--shadow);display:flex;flex-direction:column;justify-content:space-between;gap:.65rem}
+.preset-top{display:flex;justify-content:space-between;align-items:flex-start;gap:.5rem}
+.preset-route{font-weight:900;font-size:1rem}
+.tag{font-size:.72rem;font-weight:800;padding:.18rem .5rem;border-radius:999px;white-space:nowrap}
+.tag.high{background:var(--stop-bg);color:var(--stop)}
+.tag.mid{background:var(--warn-bg);color:var(--warn)}
+.tag.low{background:var(--go-bg);color:var(--go)}
+.preset-trains{font-size:.82rem;color:var(--muted);line-height:1.4}
+.preset-actions{display:grid;grid-template-columns:1fr 1fr;gap:.45rem}
+
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:1.15rem;box-shadow:var(--shadow);margin-bottom:1rem}
+.form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:.85rem;margin-bottom:1rem}
+.field label{display:block;font-size:.8rem;font-weight:700;color:var(--muted);margin-bottom:.3rem}
+input{font:inherit;width:100%;padding:.52rem .65rem;border:1.5px solid var(--line);border-radius:7px;background:#fff;color:var(--ink);transition:border-color .15s}
+input:focus{outline:none;border-color:var(--navy)}
+input.code{text-transform:uppercase;font-family:"JetBrains Mono",monospace;font-weight:700}
+
+.legs-list{display:flex;flex-direction:column;gap:.6rem;margin-bottom:.85rem}
+.leg-row{display:grid;grid-template-columns:auto 1.3fr 1fr 1fr auto;gap:.5rem;align-items:center;background:var(--surface-alt);border:1px solid #e2e8f0;padding:.55rem;border-radius:8px}
+.leg-num{font-size:.75rem;font-weight:800;color:var(--muted);padding:0 .35rem;white-space:nowrap}
+@media (max-width:640px){.leg-row{grid-template-columns:1fr 1fr;}.leg-num{grid-column:1/-1}}
+
+button{font:inherit;font-weight:700;border-radius:7px;padding:.5rem .9rem;border:1.5px solid transparent;cursor:pointer;transition:transform .06s,filter .15s,background .15s}
+button:active{transform:translateY(1px)}
+button:disabled{opacity:.6;cursor:wait}
+.btn-primary{background:var(--board);color:var(--board-ink);border-color:#eab308}
+.btn-primary:hover{filter:brightness(.97)}
+.btn-secondary{background:var(--navy);color:#fff}
+.btn-secondary:hover{background:#1e293b}
+.btn-ghost{background:var(--surface-alt);color:var(--ink);border-color:var(--line);font-size:.84rem;padding:.4rem .7rem}
+.btn-ghost:hover{background:#e2e8f0}
+.btn-sm{font-size:.8rem;padding:.38rem .55rem}
+.btn-del{background:transparent;color:var(--stop);padding:.3rem .5rem;font-size:.85rem}
+.actions-bar{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;justify-content:space-between;padding-top:.4rem;border-top:1px solid #e2e8f0}
+.actions-right{display:flex;flex-wrap:wrap;gap:.6rem}
+
+.banner-warn{background:var(--stop);color:#fff;padding:.65rem .9rem;border-radius:8px;font-weight:700;margin-bottom:1rem;font-size:.9rem}
+.banner-err{background:var(--stop-bg);color:var(--stop);border:1px solid #fca5a5;padding:.85rem 1rem;border-radius:10px;font-weight:700}
+.loading{display:flex;align-items:center;gap:.65rem;color:var(--muted);padding:1rem;font-weight:600}
+.spinner{width:18px;height:18px;border:2.5px solid var(--line);border-top-color:var(--navy);border-radius:50%;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+.summary{display:grid;grid-template-columns:1fr auto;gap:1rem;align-items:center;border-left:6px solid var(--go)}
+.summary.bad{border-left-color:var(--stop)}
+.summary.mid{border-left-color:var(--warn)}
+.big-num{font-size:2.35rem;font-weight:900;line-height:1.05;font-variant-numeric:tabular-nums}
+.good-txt{color:var(--go)}.warn-txt{color:var(--warn)}.bad-txt{color:var(--stop)}
+.chips{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.45rem}
+.chip{font-size:.75rem;font-weight:700;background:var(--surface-alt);border:1px solid var(--line);color:var(--muted);padding:.18rem .55rem;border-radius:999px}
+
+.conn-card{border-top:4px solid var(--line)}
+.conn-card.good{border-top-color:var(--go)}
+.conn-card.bad{border-top-color:var(--stop)}
+.conn-head{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.75rem;align-items:flex-start;margin-bottom:.75rem}
+.timeline{display:grid;grid-template-columns:1fr auto 1fr;gap:.6rem;align-items:center;background:var(--surface-alt);border:1px solid #e2e8f0;border-radius:9px;padding:.75rem;margin-bottom:.85rem}
+@media (max-width:600px){.timeline{grid-template-columns:1fr}}
+.tl-node strong{display:block;font-size:.95rem}
+.tl-node span{font-size:.82rem;color:var(--muted)}
+.tl-mid{text-align:center;background:#fff;border:1px dashed var(--line);border-radius:8px;padding:.35rem .7rem;font-size:.8rem;font-weight:700}
+
+.bar-wrap{height:.65rem;background:#e2e8f0;border-radius:999px;overflow:hidden;margin:.45rem 0 .65rem}
+.bar-fill{height:100%;border-radius:999px;transition:width .35s ease}
+.advice{background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:.6rem .8rem;font-size:.9rem;margin:.6rem 0}
+.advice.ok{background:#f0fdf4;border-color:#bbf7d0}
+.advice.crit{background:var(--stop-bg);border-color:#fca5a5;color:var(--stop)}
+
+.replay-box{display:grid;grid-template-columns:1fr 1fr;gap:.75rem;margin-top:.75rem;padding:.75rem;border-radius:9px;background:#f8fafc;border:1px solid var(--line)}
+@media (max-width:560px){.replay-box{grid-template-columns:1fr}}
+.replay-col h4{margin:0 0 .25rem;font-size:.76rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+
+.table-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:.88rem}
+th{text-align:left;font-size:.75rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);padding:.55rem .5rem;border-bottom:2px solid var(--line)}
+td{padding:.6rem .5rem;border-bottom:1px solid #e2e8f0;vertical-align:middle}
+tr.planned{background:#fefce8}
+.mini-bar{display:inline-block;width:54px;height:6px;background:#e2e8f0;border-radius:99px;vertical-align:middle;margin-right:.4rem;overflow:hidden}
+.mini-bar i{display:block;height:100%}
+.meta-foot{font-size:.8rem;color:var(--muted);display:flex;flex-wrap:wrap;justify-content:space-between;gap:.5rem;margin-top:.5rem}
 </style>
 </head>
 <body>
+<header>
+  <div class="wrap head-row">
+    <div class="brand">
+      <span class="badge-board">Fog Mode</span>
+      <div>
+        <h1>Winter Connection Risk Planner</h1>
+        <p class="subtitle">Empirical miss risk, buffer advice, and historical fog-day replay for Indian Railways</p>
+      </div>
+    </div>
+    <div class="status-pill" id="api-status"><span class="dot"></span><span>Connecting…</span></div>
+  </div>
+</header>
+
 <main>
-<h1>Fog Mode</h1>
-<p>Check the chance of missing a train connection in winter, and what to do about it.</p>
-<form id="f">
-  <label>Travel date <input type="date" name="date" required></label>
-  <label>First train (number, from, change at)</label>
-  <div class="leg"><input name="t1" required aria-label="First train number"><input name="a" required aria-label="From station code"><input name="x" required aria-label="Change station code"></div>
-  <label>Second train (number, final station)</label>
-  <div class="leg"><input name="t2" required aria-label="Second train number"><input name="b" required aria-label="Destination station code"></div>
-  <label>Minutes needed to change <input type="number" name="m" value="10" min="0" max="240"></label>
-  <button name="mode" value="assess">Check my connection</button>
-  <button name="mode" value="replay">Replay a past date</button>
-</form>
-<div id="out" aria-live="polite"></div>
+  <p class="section-label">Preset Kanpur (CNB) Winter Connections — One-Click Assess or Replay</p>
+  <div class="presets" id="presets"></div>
+
+  <form class="card" id="f">
+    <p class="section-label">Custom Itinerary (2 to 4 Legs)</p>
+    <div class="form-grid">
+      <div class="field">
+        <label for="date">Travel date</label>
+        <input id="date" type="date" name="date" value="2026-12-22" required>
+      </div>
+      <div class="field">
+        <label for="min_transfer">Min transfer time (min)</label>
+        <input id="min_transfer" type="number" name="m" value="10" min="0" max="240" required>
+      </div>
+      <div class="field">
+        <label for="limit">Max acceptable miss risk (%)</label>
+        <input id="limit" type="number" name="limit" value="10" min="1" max="50" required>
+      </div>
+    </div>
+
+    <div class="legs-list" id="legs"></div>
+    <datalist id="stations-list"></datalist>
+
+    <div class="actions-bar">
+      <button type="button" class="btn-ghost" id="add-leg">+ Add onward leg</button>
+      <div class="actions-right">
+        <button type="submit" name="mode" value="assess" class="btn-primary">Check connection risk</button>
+        <button type="submit" name="mode" value="replay" class="btn-secondary">Replay past date</button>
+      </div>
+    </div>
+  </form>
+
+  <div id="out" aria-live="polite"></div>
 </main>
+
 <script src="config.js"></script>
 <script>
+const API = (window.API_URL || "").replace(/\/$/, "");
 const out = document.getElementById("out");
-const esc = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
-const pct = p => Math.round(p * 100) + "%";
+const legsEl = document.getElementById("legs");
+const addLegBtn = document.getElementById("add-leg");
+const form = document.getElementById("f");
+const stationList = document.getElementById("stations-list");
 
-function view(r, happened) {
-  let h = r.data.synthetic ? '<p id="warn">Sample data, made up for testing. Not real train history.</p>' : "";
+const PRESETS = [
+  {
+    title: "LLP → CNB → DLI",
+    tag: "High risk", cls: "high",
+    desc: "15565 Vaishali Exp → 12225 Kaifiyat Exp (65m gap)",
+    assessDate: "2026-12-22", replayDate: "2026-01-05",
+    legs: [{train:"15565",from:"LLP",to:"CNB"},{train:"12225",from:"CNB",to:"DLI"}]
+  },
+  {
+    title: "NDLS → CNB → BTI",
+    tag: "Fog delay", cls: "mid",
+    desc: "12314 Sealdah Rajdhani → 12555 Gorakhdham Exp (133m gap)",
+    assessDate: "2026-12-22", replayDate: "2025-12-20",
+    legs: [{train:"12314",from:"NDLS",to:"CNB"},{train:"12555",from:"CNB",to:"BTI"}]
+  },
+  {
+    title: "UTR → CNB → NDLS",
+    tag: "Low risk", cls: "low",
+    desc: "64255 UTR-CNB MEMU → 12397 Mahabodhi Exp (110m gap)",
+    assessDate: "2026-12-22", replayDate: "2026-01-15",
+    legs: [{train:"64255",from:"UTR",to:"CNB"},{train:"12397",from:"CNB",to:"NDLS"}]
+  }
+];
+
+let legsState = PRESETS[1].legs.map(l => ({...l}));
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+const pct = p => (p * 100).toFixed(0) + "%";
+const pct1 = p => (p * 100).toFixed(1) + "%";
+
+function renderPresets() {
+  document.getElementById("presets").innerHTML = PRESETS.map((p, idx) => `
+    <div class="preset">
+      <div>
+        <div class="preset-top">
+          <span class="preset-route mono">${esc(p.title)}</span>
+          <span class="tag ${p.cls}">${esc(p.tag)}</span>
+        </div>
+        <div class="preset-trains">${esc(p.desc)}</div>
+      </div>
+      <div class="preset-actions">
+        <button type="button" class="btn-primary btn-sm" onclick="runPreset(${idx}, 'assess')">Assess Dec 22</button>
+        <button type="button" class="btn-ghost btn-sm" onclick="runPreset(${idx}, 'replay')">Replay ${esc(p.replayDate.slice(5))}</button>
+      </div>
+    </div>`).join("");
+}
+
+function renderLegs() {
+  legsEl.innerHTML = legsState.map((l, i) => `
+    <div class="leg-row" data-idx="${i}">
+      <span class="leg-num mono">LEG ${i + 1}</span>
+      <input class="code" data-k="train" value="${esc(l.train)}" placeholder="Train # (e.g. 12314)" required aria-label="Leg ${i+1} train number">
+      <input class="code st" data-k="from" list="stations-list" value="${esc(l.from)}" placeholder="From (e.g. NDLS)" required aria-label="Leg ${i+1} origin">
+      <input class="code st" data-k="to" list="stations-list" value="${esc(l.to)}" placeholder="To (e.g. CNB)" required aria-label="Leg ${i+1} destination">
+      ${legsState.length > 2 ? `<button type="button" class="btn-del" onclick="removeLeg(${i})" title="Remove leg">✕</button>` : `<span></span>`}
+    </div>`).join("");
+  addLegBtn.style.display = legsState.length >= 4 ? "none" : "inline-block";
+}
+
+legsEl.addEventListener("input", e => {
+  const row = e.target.closest(".leg-row");
+  if (!row) return;
+  const idx = +row.dataset.idx, k = e.target.dataset.k;
+  const val = e.target.value.toUpperCase();
+  legsState[idx][k] = val;
+  if (k === "to" && legsState[idx + 1]) {
+    legsState[idx + 1].from = val;
+    const nextFrom = legsEl.querySelector(`.leg-row[data-idx="${idx + 1}"] input[data-k="from"]`);
+    if (nextFrom) nextFrom.value = val;
+  }
+  if (e.target.classList.contains("st") && val.trim().length >= 2) lookupStations(val.trim());
+});
+
+let stTimer;
+function lookupStations(q) {
+  clearTimeout(stTimer);
+  stTimer = setTimeout(async () => {
+    try {
+      const r = await fetch(`${API}/v1/stations?q=${encodeURIComponent(q)}`);
+      if (!r.ok) return;
+      const d = await r.json();
+      stationList.innerHTML = (d.stations || []).map(s => `<option value="${esc(s.code)}">${esc(s.name)}</option>`).join("");
+    } catch {}
+  }, 180);
+}
+
+addLegBtn.onclick = () => {
+  if (legsState.length >= 4) return;
+  const prevTo = legsState[legsState.length - 1].to || "";
+  legsState.push({train: "", from: prevTo, to: ""});
+  renderLegs();
+};
+window.removeLeg = i => { legsState.splice(i, 1); renderLegs(); };
+
+window.runPreset = (idx, mode) => {
+  const p = PRESETS[idx];
+  legsState = p.legs.map(l => ({...l}));
+  form.date.value = mode === "replay" ? p.replayDate : p.assessDate;
+  form.m.value = 10;
+  form.limit.value = 10;
+  renderLegs();
+  execute(mode);
+};
+
+function view(r, happened, replayDate) {
+  let h = r.data.synthetic ? `<div class="banner-warn">Synthetic sample data — for pipeline testing only, not real Indian Railways history.</div>` : "";
+  const tripOk = r.trip.p_success >= (1 - r.limit);
+  const sumCls = tripOk ? "" : (r.trip.p_success >= 0.65 ? "mid" : "bad");
+  const txtCls = tripOk ? "good-txt" : (r.trip.p_success >= 0.65 ? "warn-txt" : "bad-txt");
+
+  h += `<section class="card summary ${sumCls}">
+    <div>
+      <div class="section-label">${happened ? `Replay Snapshot (As Known Before ${esc(replayDate)})` : "Whole-Trip Success Probability"}</div>
+      <div class="big-num ${txtCls}">${pct(r.trip.p_success)} chance whole trip holds</div>
+      <div class="chips">
+        <span class="chip">95% CI: ${pct(r.trip.interval[0])} – ${pct(r.trip.interval[1])}</span>
+        <span class="chip">Method: ${esc(r.trip.method)}</span>
+        <span class="chip">Min transfer: ${r.min_transfer} min</span>
+        <span class="chip">Risk limit: ${pct(r.limit)}</span>
+      </div>
+    </div>
+    <div>
+      <span class="tag ${tripOk ? "low" : "high"}">${tripOk ? "Within limit" : "Above risk limit"}</span>
+    </div>
+  </section>`;
+
   r.connections.forEach((c, i) => {
-    const cls = c.p_miss <= r.limit ? "good" : "bad", o = happened && happened[i];
-    h += `<section class="${cls}"><div class="risk">${pct(c.p_miss)} chance of missing it</div>
-      <div class="bar"><i style="width:${pct(c.p_miss)}"></i></div>
-      <div style="color:var(--ink)"><p>Change at ${esc(c.station)}: ${esc(c.from_train)} arrives ${esc(c.arrives)}, ${esc(c.to_train)} leaves ${esc(c.departs)} (${c.slack_min} min).
-      Range ${pct(c.interval[0])} to ${pct(c.interval[1])}, from ${c.history_days} past days${c.low_data ? " (little data, treat with caution)" : ""}.</p>
-      <p><b>${c.recommended_slack_min === null ? "No gap is long enough to get the risk under your limit."
-        : `Leave at least ${Math.ceil(c.recommended_slack_min)} minutes to stay under ${pct(r.limit)} risk.`}</b></p>
-      ${c.cancellation_risk === null ? "<p>Delays only: cancellation risk is unavailable.</p>" : ""}
-      ${o ? `<p><b>What happened: ${o.missed === null ? "not recorded" : o.missed ? "missed" : "made it"}.</b>
-        Arrived ${esc(o.arrived || "unknown")}, onward train left ${esc(o.departed || "unknown")}.</p>` : ""}</div></section>`;
+    const ok = c.p_miss <= r.limit;
+    const o = happened && happened[i];
+    const col = ok ? "var(--go)" : "var(--stop)";
+    const adviceCls = ok ? "advice ok" : (c.recommended_slack_min === null ? "advice crit" : "advice");
+    h += `<section class="card conn-card ${ok ? "good" : "bad"}">
+      <div class="conn-head">
+        <div>
+          <div class="section-label">Connection ${i + 1} at <span class="mono">${esc(c.station)}</span></div>
+          <div class="big-num ${ok ? "good-txt" : "bad-txt"}">${pct(c.p_miss)} miss risk</div>
+        </div>
+        <div class="chips">
+          <span class="chip">95% CI: ${pct(c.interval[0])} – ${pct(c.interval[1])}</span>
+          <span class="chip">${c.history_days} paired days (${esc(c.method)})</span>
+          ${c.low_data ? `<span class="chip" style="color:var(--warn);border-color:#f59e0b">Low data</span>` : ""}
+          ${c.cancellation_risk === null ? `<span class="chip">Delay-only (no cancel history)</span>` : `<span class="chip">Cancel risk: ${pct1(c.cancellation_risk)}</span>`}
+        </div>
+      </div>
+
+      <div class="bar-wrap"><div class="bar-fill" style="width:${Math.min(100, Math.max(2, c.p_miss * 100))}%;background:${col}"></div></div>
+
+      <div class="timeline">
+        <div class="tl-node"><strong class="mono">Train ${esc(c.from_train)}</strong><span>Arrives ${esc(c.arrives)}</span></div>
+        <div class="tl-mid mono">${c.slack_min} min slack</div>
+        <div class="tl-node"><strong class="mono">Train ${esc(c.to_train)}</strong><span>Departs ${esc(c.departs)}</span></div>
+      </div>
+
+      <div class="${adviceCls}">
+        ${c.recommended_slack_min === null
+          ? `<strong>No buffer reaches ≤${pct(r.limit)} risk</strong> — cancellation/tail risk alone exceeds your limit.`
+          : ok
+            ? `<strong>Current ${c.slack_min} min slack meets your ≤${pct(r.limit)} target</strong> (minimum needed: ${Math.ceil(c.recommended_slack_min)} min).`
+            : `<strong>Buffer advice:</strong> Leave at least <strong>${Math.ceil(c.recommended_slack_min)} min</strong> at ${esc(c.station)} (+${Math.max(0, Math.ceil(c.recommended_slack_min - c.slack_min))} min extra) to keep risk under ${pct(r.limit)}.`}
+      </div>
+
+      ${o ? `<div class="replay-box">
+        <div class="replay-col">
+          <h4>Predicted before ${esc(replayDate)}</h4>
+          <div><strong>${pct(c.p_miss)} miss risk</strong> (CI ${pct(c.interval[0])}–${pct(c.interval[1])})</div>
+        </div>
+        <div class="replay-col">
+          <h4>Realised outcome</h4>
+          <div><span class="tag ${o.missed === null ? "mid" : o.missed ? "high" : "low"}">${o.missed === null ? "Not recorded" : o.missed ? "Missed connection" : "Made connection"}</span></div>
+          <div style="font-size:.82rem;color:var(--muted);margin-top:.2rem">Arrived ${esc(o.arrived || "unknown")} · Next left ${esc(o.departed || "unknown")}</div>
+        </div>
+      </div>` : ""}
+    </section>`;
   });
-  h += `<section><p><b>Whole trip succeeds: ${pct(r.trip.p_success)}</b></p><div class="wide"><table>
-    <tr><th>Onward train</th><th>Leaves</th><th>Likely arrival</th><th>Miss risk</th></tr>` +
-    r.alternatives.map(a => `<tr><td>${esc(a.train)} ${esc(a.name)}${a.planned ? " (yours)" : ""}</td><td>${esc(a.departs)}</td>
-      <td>${esc(a.likely_arrival)}</td><td class="${a.within_limit ? "good" : "bad"}">${pct(a.p_miss)}</td></tr>`).join("") +
-    `</table></div><p>${happened ? "Replay: estimates use only events before the chosen date." : `History from ${esc(r.data.from)} to ${esc(r.data.to)}.`} Data version ${esc(r.data.data_version)}.</p></section>`;
+
+  if (r.alternatives && r.alternatives.length) {
+    h += `<section class="card">
+      <p class="section-label">Ranked Onward Alternatives (Last Leg)</p>
+      <div class="table-wrap"><table>
+        <tr><th>Train</th><th>Leaves</th><th>Likely Arrival</th><th>Miss Risk</th><th>Status</th></tr>
+        ${r.alternatives.map(a => `<tr class="${a.planned ? "planned" : ""}">
+          <td><span class="mono"><strong>${esc(a.train)}</strong></span> ${esc(a.name)}${a.planned ? ` <span class="chip">Yours</span>` : ""}</td>
+          <td class="mono">${esc(a.departs)}</td>
+          <td class="mono">${esc(a.likely_arrival)}</td>
+          <td><span class="mini-bar"><i style="width:${Math.min(100, a.p_miss * 100)}%;background:${a.within_limit ? "var(--go)" : "var(--stop)"}"></i></span><strong class="${a.within_limit ? "good-txt" : "bad-txt"}">${pct(a.p_miss)}</strong></td>
+          <td><span class="tag ${a.within_limit ? "low" : "high"}">${a.within_limit ? `≤ ${pct(r.limit)}` : `> ${pct(r.limit)}`}</span></td>
+        </tr>`).join("")}
+      </table></div>
+    </section>`;
+  }
+
+  h += `<div class="meta-foot">
+    <span>${happened ? `Replay cutoff: strictly before ${esc(replayDate)}.` : `History window: ${esc(r.data.from)} to ${esc(r.data.to)}.`}</span>
+    <span class="mono">data_version: ${esc(r.data.data_version)}</span>
+  </div>`;
   return h;
 }
 
-document.getElementById("f").onsubmit = async e => {
-  e.preventDefault();
-  const v = Object.fromEntries(new FormData(e.target)), replay = e.submitter?.value === "replay";
-  const legs = [[v.t1, v.a, v.x], [v.t2, v.x, v.b]].map(l => l.map(s => s.trim().toUpperCase()));
-  out.textContent = "Checking past runs…";
+async function execute(mode) {
+  const replay = mode === "replay";
+  const dateVal = form.date.value;
+  const mVal = +form.m.value;
+  const limitVal = (+form.limit.value || 10) / 100;
+  const cleanLegs = legsState.map(l => ({train: l.train.trim(), from: l.from.trim().toUpperCase(), to: l.to.trim().toUpperCase()}));
+
+  out.innerHTML = `<div class="card loading"><div class="spinner"></div><span>${replay ? "Replaying historical runs before " + esc(dateVal) : "Running Monte Carlo connection assessment"}…</span></div>`;
   try {
     const res = replay
-      ? await fetch(`${API_URL}/v1/replay?` + new URLSearchParams({date: v.date, min_transfer: v.m, legs: legs.map(l => l.join(":")).join()}))
-      : await fetch(`${API_URL}/v1/assess`, {method: "POST", headers: {"content-type": "application/json"},
-          body: JSON.stringify({date: v.date, min_transfer: +v.m, legs: legs.map(([train, from, to]) => ({train, from, to}))})});
+      ? await fetch(`${API}/v1/replay?` + new URLSearchParams({date: dateVal, min_transfer: mVal, limit: limitVal, legs: cleanLegs.map(l => `${l.train}:${l.from}:${l.to}`).join(",")}))
+      : await fetch(`${API}/v1/assess`, {method: "POST", headers: {"content-type": "application/json"},
+          body: JSON.stringify({date: dateVal, min_transfer: mVal, limit: limitVal, legs: cleanLegs})});
     const r = await res.json();
-    if (!res.ok) throw new Error(r.detail || "The service failed. Try again.");
-    out.innerHTML = replay ? view(r.known_then, r.outcome) : view(r);
-  } catch (err) { out.textContent = err.message; }
+    if (!res.ok) throw new Error(r.detail || "Request failed. Check train numbers, station codes, and date.");
+    out.innerHTML = replay ? view(r.known_then, r.outcome, dateVal) : view(r);
+  } catch (err) {
+    out.innerHTML = `<div class="banner-err">${esc(err.message)}</div>`;
+  }
+}
+
+form.onsubmit = e => {
+  e.preventDefault();
+  execute(e.submitter?.value || "assess");
 };
+
+async function initHealth() {
+  const pill = document.getElementById("api-status");
+  try {
+    const r = await fetch(`${API}/v1/health`);
+    const d = await r.json();
+    if (r.ok && d.status === "ok") {
+      pill.innerHTML = `<span class="dot ok"></span><span>API live · ${esc(d.from || "?")} → ${esc(d.to || "?")}</span>`;
+    } else throw new Error();
+  } catch {
+    pill.innerHTML = `<span class="dot err"></span><span>API unreachable</span>`;
+  }
+}
+
+renderPresets();
+renderLegs();
+initHealth();
 </script>
 </body>
 </html>
