@@ -2,6 +2,17 @@
 
 Connection-risk planner for Indian trains in winter fog: probability of missing each connection, a recommended buffer, and ranked alternatives. Built for Winter Hacks, Dec 17 to 20, 2026. See the [architecture plan](docs/architecture.md), [implementation plan](docs/implementation-plan.md) and [work logs](docs/logs/).
 
+## Live Deployment (`ap-south-1`)
+
+| Component | Endpoint / Resource | Notes |
+| --- | --- | --- |
+| Frontend (AWS Amplify Hosting) | https://main.d34hwzyytjne0x.amplifyapp.com | Static web app (`d34hwzyytjne0x`), 3 `CNB` presets + one-click replay |
+| API (API Gateway HTTP API) | https://0gsgt17qp9.execute-api.ap-south-1.amazonaws.com | `/v1/health`, `/v1/stations`, `/v1/assess`, `/v1/replay` |
+| Compute (AWS Lambda) | `FogModeStack-ApiFn*` | Python 3.12, 1024 MB, NumPy layer, X-Ray active tracing |
+| Serving Store (DynamoDB) | `DelayStats`, `Timetable`, `Departures`, `FogState` | Loaded with real `CNB` data (`2025-02-08` to `2026-12-17`, 21,830 items) |
+| Data Lake (S3) | `fogmodestack-datalakee54831b2-mxcpoeqbycue` | Versioned bucket (`FogModeStack`) |
+| Cost Guardrail (AWS Budgets) | `FogModeStack` Budget | \$2/month limit, 80% email alert |
+
 ## Layout
 
 | Path | What |
@@ -12,8 +23,8 @@ Connection-risk planner for Indian trains in winter fog: probability of missing 
 | `scripts/ingest.py` | Delay parquet files to serving items; derives the timetable from them |
 | `scripts/backtest.py` | Weekly expanding-window backtest, three baselines, buffer check |
 | `scripts/serve.py` | Local server for `web/` and the API |
-| `web/` | Static page; set the API address in `config.js` |
-| `infra/` | CDK stack |
+| `web/` | Static UI with `CNB` presets, one-click replay, 2–4 leg builder; API URL in `config.js` |
+| `infra/` | AWS CDK stack (`FogModeStack`) |
 
 ## Run locally on sample (synthetic) data
 
@@ -36,14 +47,19 @@ python scripts/backtest.py "data/raw/**/*.parquet" --stations CNB,DDU --month 20
 
 ## Deploy
 
+From a Python 3.12 virtual environment with AWS CLI configured (`ap-south-1`):
+
 ```bash
 pip install -r infra/requirements.txt
 ./scripts/build_layer.sh
-cd infra && npx aws-cdk bootstrap && npx aws-cdk deploy -c budget_email=you@example.com && cd ..
-python scripts/ingest.py "data/raw/**/*.parquet" --stations CNB,DDU --dynamo
+cd infra
+npx aws-cdk bootstrap
+npx aws-cdk deploy -c budget_email=you@example.com -c budget_usd=2
+cd ..
+python scripts/ingest.py "data/raw/**/*.parquet" --stations CNB --dynamo
 ```
 
-Then put the `ApiUrl` output in `web/config.js` and upload `web/` to Amplify Hosting (deploy without Git). Region defaults to `ap-south-1`.
+Then set `window.API_URL` in `web/config.js` to the `ApiUrl` stack output, zip `web/` (`index.html` and `config.js` at the archive root), and upload it to **AWS Amplify Hosting** (manual deploy without Git, or via `aws amplify create-deployment` / `start-deployment`). Region defaults to `ap-south-1`.
 
 ## Model experiments
 
@@ -53,7 +69,11 @@ Recency weighting, calibration transfer, fog and recent delays were tested and n
 
 - Fallback for a train with little shared history is independent sampling of its own history only. No category or region fallback; a train with no history at a station returns an error.
 - No fog conditioning, Bedrock, Step Functions or versioned data swap. A reload writes in place, then deletes rows it does not contain.
-- No preset trips yet: choose them from real data before January 2026.
 - Station changes between legs are not supported.
-- CORS is `*`; lock it to the frontend origin, and add API throttling, before submission.
+- CORS is `*`; lock it to the Amplify origin, add API throttling, and add a CloudWatch error alarm before submission.
 - The page is plain HTML, not the React app in the plan.
+
+## Data attribution
+
+- Historical train delays: [pjay-in/indian-railways-delays](https://huggingface.co/datasets/pjay-in/indian-railways-delays) (CC BY 4.0)
+- Optional station names reference: [SamAi0/TrackingTraain](https://github.com/SamAi0/TrackingTraain) (MIT)
