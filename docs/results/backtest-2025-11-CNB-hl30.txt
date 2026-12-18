@@ -1,0 +1,34 @@
+held-out connections 1646, days 30, base miss rate 0.233
+                 Brier   skill  logloss    ECE
+model           0.0796   0.554   0.2627  0.029
+uncalibrated    0.0793   0.556   0.2602  0.020
+independent     0.0781   0.562   0.2548  0.024
+slack_bin       0.1420   0.205   0.4332  0.040
+train_mean      0.1245   0.302   0.5935  0.117
+model Brier 95% CI by date: 0.0714 to 0.0888
+at 10% threshold: precision 0.473, recall 0.969
+buffer check: broken on 7.0% of held-out cases (target 10% or less)
+advised gap: median 78 min, none possible for 0.0% of cases
+reliability (predicted, observed, n):
+  0.04  0.01  862
+  0.15  0.13  221
+  0.24  0.25  110
+  0.34  0.41  76
+  0.44  0.45  96
+  0.55  0.65  34
+  0.65  0.71  48
+  0.76  0.89  56
+  0.86  0.86  44
+  0.97  0.99  99
+slices, worst calibration gap first (groups of 100+):
+                                n  predicted  observed   Brier
+  gap under 60 min            520      0.456     0.510  0.1613
+  gap 120 and over            592      0.082     0.052  0.0208
+  arrival 18-24               604      0.254     0.228  0.0644
+  gap 60-119                  534      0.187     0.163  0.0652
+  arrival 12-18               278      0.275     0.295  0.1236
+  method independent          537      0.245     0.257  0.0730
+  arrival 00-06               379      0.160     0.172  0.0875
+  arrival 06-12               385      0.246     0.255  0.0639
+  method paired              1109      0.229     0.221  0.0827
+  station CNB                1646      0.234     0.233  0.0796

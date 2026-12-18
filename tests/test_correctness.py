@@ -116,3 +116,19 @@ def test_calibration_floor_and_single_connection_trip():
     trip = assess_trip([c], 10, calibration=cal)
     assert trip.p_success == pytest.approx(1 - trip.connections[0].p_miss)
     assert trip.ci_low <= trip.p_success <= trip.ci_high
+
+
+def test_recency_weights_follow_the_trip_date_and_default_to_off(tmp_path, files, monkeypatch):
+    old, new = files
+    planner = Planner(ingest.build(prepared(tmp_path, old, new)))
+    req = {"date": "2026-12-22", "legs": LEGS}
+    plain = planner.assess(req)[0]
+    assert plain["connections"][0]["p_miss"] == planner.assess(req)[0]["connections"][0]["p_miss"]
+    a = planner.leg(LEGS[0], on=date(2026, 12, 22))
+    assert planner.series(a, "BBB", "a", a["arr_off"], date(2026, 12, 22).toordinal(), None).w is None
+    monkeypatch.setattr(planner_module, "HALF_LIFE", 30.0)
+    s = planner.series(a, "BBB", "a", a["arr_off"], date(2026, 12, 22).toordinal(), None)
+    age = date(2026, 12, 22).toordinal() - s.dates
+    assert np.allclose(s.w, 0.5 ** (np.maximum(age, 0) / 30.0)) and s.w.max() <= 1.0
+    weighted = planner.assess(req)[0]["connections"][0]
+    assert 0.0 <= weighted["p_miss"] <= 1.0 and weighted["interval"][0] <= weighted["p_miss"] <= weighted["interval"][1]

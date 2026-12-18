@@ -68,3 +68,47 @@ def test_no_history_raises():
     e = S([])
     with pytest.raises(ValueError):
         assess_connection(Connection(e, S([1, 2, 3]), 30.0))
+
+
+def W(arr, w, dep=None):
+    s = S(arr, dep)
+    return Series(s.dates, s.arr, s.dep, np.asarray(w, float))
+
+
+def test_equal_weights_match_unweighted():
+    arr = np.random.default_rng(3).gamma(2, 15, 80)
+    plain = assess_connection(Connection(S(arr), S(np.zeros(80)), 40.0), seed=1)
+    flat = assess_connection(Connection(W(arr, np.full(80, 0.3)), W(np.zeros(80), np.full(80, 0.3)), 40.0), seed=1)
+    assert flat.p_miss == pytest.approx(plain.p_miss) and flat.buffer_min == plain.buffer_min
+
+
+def test_recent_dates_count_more():
+    # old half of the history is fine, recent half is bad: weighting must raise the risk
+    arr = [0] * 40 + [100] * 40
+    w = 0.5 ** (np.arange(79, -1, -1) / 10)
+    plain = assess_connection(Connection(S(arr), S(np.zeros(80)), 40.0))
+    recent = assess_connection(Connection(W(arr, w), W(np.zeros(80), w), 40.0))
+    assert plain.p_miss == pytest.approx(0.5)
+    assert recent.p_miss == pytest.approx(w[40:].sum() / w.sum()) and recent.p_miss > 0.9
+    assert recent.ci_low <= recent.p_miss <= recent.ci_high
+
+
+def test_weighted_buffer_is_smallest_slack_under_limit():
+    arr = np.random.default_rng(4).gamma(2, 20, 120)
+    w = 0.5 ** (np.arange(119, -1, -1) / 25)
+    c = Connection(W(arr, w), W(np.zeros(120), w), 40.0)
+    buf = assess_connection(c, limit=0.10).buffer_min
+    ok = assess_connection(Connection(c.a, c.b, buf), limit=0.10).p_miss
+    bad = assess_connection(Connection(c.a, c.b, buf - 1), limit=0.10).p_miss
+    assert ok <= 0.10 + 1e-9 < bad
+
+
+def test_weighted_independent_fallback_and_trip():
+    w = 0.5 ** (np.arange(19, -1, -1) / 5)
+    arr = [0] * 10 + [100] * 10
+    c = Connection(W(arr, w), W(np.zeros(20), w), 40.0)
+    r = assess_connection(c, min_pairs=100)  # fallback
+    assert r.method == "independent" and r.p_miss == pytest.approx(w[10:].sum() / w.sum())
+    big = Connection(W(arr * 4, np.tile(w, 4)), W(np.zeros(80), np.tile(w, 4)), 40.0)
+    t = assess_trip([big, big])
+    assert t.method == "paired" and 0 <= t.ci_low <= t.p_success <= t.ci_high <= 1

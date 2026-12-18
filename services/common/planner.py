@@ -16,6 +16,10 @@ LOOK_BACK, LOOK_AHEAD, MAX_CANDIDATES = 360, 1440, 20
 # November: Brier 0.0954 against 0.0859 uncorrected), so this is a deliberate compromise.
 # Refit if the model changes. Never fit it on January 2026, which is the held-out test.
 CALIBRATION = (0.0108, 0.8565)
+# Recency weighting of delay history: a date `age` days before the trip counts 0.5 ** (age / HALF_LIFE).
+# None = off (every date counts the same). CALIBRATION was fitted without it, so check calibration again
+# on a backtest before turning this on.
+HALF_LIFE = None
 
 
 class BadRequest(ValueError):
@@ -100,7 +104,10 @@ class Planner:
             rows = season
         d = np.array([r[0] for r in rows], int) - (leg["start"] - trip_day)
         v = np.array([r[1] for r in rows], float)
-        return Series(d, v, v)
+        w = None
+        if HALF_LIFE and len(d):  # d is aligned to the trip date, so both legs of a pair get the same weight
+            w = 0.5 ** (np.maximum(trip_day - d, 0) / HALF_LIFE)
+        return Series(d, v, v, w)
 
     def fail_rate(self, leg, station, cutoff):
         """Share of runs that never served the station. None where only the older source has data."""

@@ -9,6 +9,9 @@ Each historical service date is one scenario, so disruption shared by A and B on
 the same day is captured without fitting a dependence model. Where the two trains
 share too few dates, fall back to independent sampling of their own histories.
 Cancellation risk is optional and applied on top, assuming independence.
+
+Optional recency weights (Series.w, one per date) make recent dates count more. With no weights every
+code path below is the original unweighted one, so results are unchanged.
 """
 from __future__ import annotations
 
@@ -25,10 +28,11 @@ class Series:
     dates: np.ndarray  # int service-date ordinals, sorted, unique
     arr: np.ndarray    # arrival delay (min)
     dep: np.ndarray    # departure delay (min)
+    w: np.ndarray | None = None  # optional per-date weight > 0 (recency); None = all equal
 
     def shifted(self, days: int) -> "Series":
         """Align to the itinerary's start date: a train running `days` after it."""
-        return Series(self.dates - days, self.arr, self.dep)
+        return Series(self.dates - days, self.arr, self.dep, self.w)
 
 
 @dataclass(frozen=True)
@@ -70,9 +74,21 @@ def _margin(a_arr, b_dep):
     return a_arr - np.maximum(b_dep, 0.0)
 
 
-def _cap(x: np.ndarray) -> np.ndarray:
+def _cap_idx(n: int) -> np.ndarray:
     # Fixed seed: the estimate must not depend on who is asking (API and backtest have to agree).
-    return x if len(x) <= CAP else np.random.default_rng(0).choice(x, CAP, replace=False)
+    return np.arange(n) if n <= CAP else np.random.default_rng(0).choice(n, CAP, replace=False)
+
+
+def _ess(w: np.ndarray) -> int:
+    """Effective sample size of a weighted sample: what the bootstrap should draw."""
+    return max(2, int(round(w.sum() ** 2 / (w ** 2).sum())))
+
+
+def _wquantile(x: np.ndarray, w: np.ndarray, level: float) -> float:
+    """Smallest x whose weighted share of values at or below it reaches `level` (inverted CDF)."""
+    order = np.argsort(x, kind="stable")
+    cum = np.cumsum(w[order]) / w.sum()
+    return float(x[order][min(np.searchsorted(cum, level - 1e-12), len(x) - 1)])
 
 
 def calibrate(p: float, calibration) -> float:
@@ -96,7 +112,7 @@ def _uncalibrate(p: float, calibration) -> float | None:
     return float(1.0 / (1.0 + np.exp(-(np.log(p / (1 - p)) - a) / b)))
 
 
-def _buffer(x: np.ndarray, m: float, limit: float, q: float, calibration=None) -> float | None:
+def _buffer(x: np.ndarray, m: float, limit: float, q: float, calibration=None, wt=None) -> float | None:
     """Smallest slack keeping total miss risk <= limit. Exact, since risk is monotone in slack."""
     if q >= limit:
         return None  # cancellation risk alone breaks the limit
@@ -105,7 +121,8 @@ def _buffer(x: np.ndarray, m: float, limit: float, q: float, calibration=None) -
     if raw is None:
         return None
     level = round(1.0 - raw, 12)
-    return float(max(m + np.quantile(x, level, method="inverted_cdf"), m))
+    quant = np.quantile(x, level, method="inverted_cdf") if wt is None else _wquantile(x, wt, level)
+    return float(max(m + quant, m))
 
 
 def _core(c: Connection, m, limit, min_pairs, n_boot, rng):
@@ -115,21 +132,39 @@ def _core(c: Connection, m, limit, min_pairs, n_boot, rng):
     if n >= min_pairs:
         x = _margin(c.a.arr[ia], c.b.dep[ib])
         miss = x > thr
-        p = float(miss.mean())
-        boots = miss[rng.integers(0, n, (n_boot, n))].mean(axis=1)
+        wt = None
+        if c.a.w is not None or c.b.w is not None:
+            one = np.ones(n)
+            wt = np.sqrt((c.a.w[ia] if c.a.w is not None else one) * (c.b.w[ib] if c.b.w is not None else one))
+        if wt is None:
+            p = float(miss.mean())
+            boots = miss[rng.integers(0, n, (n_boot, n))].mean(axis=1)
+        else:
+            p = float(np.average(miss, weights=wt))
+            boots = miss[rng.choice(n, (n_boot, _ess(wt)), p=wt / wt.sum())].mean(axis=1)
         lo, hi = np.percentile(boots, [2.5, 97.5])
-        return dict(x=x, ok=~miss, common=common, p=p, lo=float(lo), hi=float(hi), n=n, method="paired")
+        return dict(x=x, ok=~miss, common=common, p=p, lo=float(lo), hi=float(hi), n=n, method="paired", wt=wt)
     if len(c.a.arr) == 0 or len(c.b.dep) == 0:
         raise ValueError("no delay history for one of the trains")
-    a, b = _cap(c.a.arr), np.maximum(_cap(c.b.dep), 0.0)
+    ka, kb = _cap_idx(len(c.a.arr)), _cap_idx(len(c.b.dep))
+    a, b = c.a.arr[ka], np.maximum(c.b.dep[kb], 0.0)
+    wa = None if c.a.w is None else c.a.w[ka]
+    wb = None if c.b.w is None else c.b.w[kb]
     x = (a[:, None] - b[None, :]).ravel()
-    p = float((x > thr).mean())
+    weighted = wa is not None or wb is not None
+    wa_, wb_ = (np.ones(len(a)) if wa is None else wa), (np.ones(len(b)) if wb is None else wb)
+    wt = (wa_[:, None] * wb_[None, :]).ravel() if weighted else None
+    p = float(np.average(x > thr, weights=wt)) if weighted else float((x > thr).mean())
     boots = np.empty(min(n_boot, 500))
     for i in range(len(boots)):
-        ar, br = rng.choice(a, len(a)), rng.choice(b, len(b))
+        if weighted:
+            ar = rng.choice(a, _ess(wa_), p=wa_ / wa_.sum())
+            br = rng.choice(b, _ess(wb_), p=wb_ / wb_.sum())
+        else:
+            ar, br = rng.choice(a, len(a)), rng.choice(b, len(b))
         boots[i] = (ar[:, None] - br[None, :] > thr).mean()
     lo, hi = np.percentile(boots, [2.5, 97.5])
-    return dict(x=x, ok=None, common=None, p=p, lo=float(lo), hi=float(hi), n=n, method="independent")
+    return dict(x=x, ok=None, common=None, p=p, lo=float(lo), hi=float(hi), n=n, method="independent", wt=wt)
 
 
 def _risk(c: Connection, core, m, limit, min_pairs, calibration=None) -> ConnectionRisk:
@@ -138,7 +173,7 @@ def _risk(c: Connection, core, m, limit, min_pairs, calibration=None) -> Connect
     return ConnectionRisk(
         p_miss=_combine(p, q), ci_low=_combine(lo, q), ci_high=_combine(hi, q),
         p_delay=p, p_cancel=q, n_paired=core["n"], method=core["method"],
-        low_data=core["n"] < min_pairs, buffer_min=_buffer(core["x"], m, limit, q, calibration),
+        low_data=core["n"] < min_pairs, buffer_min=_buffer(core["x"], m, limit, q, calibration, core["wt"]),
     )
 
 
@@ -190,7 +225,17 @@ def assess_trip(conns: list[Connection], min_transfer: float = 10.0, limit: floa
     ok = np.ones(len(dates), dtype=bool)
     for k in paired:
         ok &= k["ok"][np.searchsorted(k["common"], dates)]
-    boots = ok[rng.integers(0, len(dates), (n_boot, len(dates)))].mean(axis=1)
+    wd = None
+    for k in paired:  # weights are per date, so any weighted leg gives them for the shared dates
+        if k["wt"] is not None:
+            wd = k["wt"][np.searchsorted(k["common"], dates)]
+            break
+    if wd is None:
+        mean = float(ok.mean())
+        boots = ok[rng.integers(0, len(dates), (n_boot, len(dates)))].mean(axis=1)
+    else:
+        mean = float(np.average(ok, weights=wd))
+        boots = ok[rng.choice(len(dates), (n_boot, _ess(wd)), p=wd / wd.sum())].mean(axis=1)
     lo, hi = np.percentile(boots, [2.5, 97.5])
     method = "paired" if all(k["method"] == "paired" for k in cores) else "mixed"
-    return result(float(ok.mean()) * surv_other, float(lo) * surv_other, float(hi) * surv_other, len(dates), method)
+    return result(mean * surv_other, float(lo) * surv_other, float(hi) * surv_other, len(dates), method)

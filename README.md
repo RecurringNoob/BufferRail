@@ -45,6 +45,10 @@ python scripts/ingest.py "data/raw/**/*.parquet" --stations CNB,DDU --dynamo
 
 Then put the `ApiUrl` output in `web/config.js` and upload `web/` to Amplify Hosting (deploy without Git). Region defaults to `ap-south-1`.
 
+## Model experiments
+
+Recency weighting, calibration transfer, fog and recent delays were tested and not adopted; see [model-experiments.md](docs/model-experiments.md).
+
 ## Known gaps
 
 - Fallback for a train with little shared history is independent sampling of its own history only. No category or region fallback; a train with no history at a station returns an error.

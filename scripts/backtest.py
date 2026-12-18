@@ -193,7 +193,14 @@ if __name__ == "__main__":
     ap.add_argument("--month", required=True)
     ap.add_argument("--out", default="docs/results", help="folder for the report, plot and per-case CSV")
     ap.add_argument("--no-season", action="store_true", help="experiment: use all months, not only Nov to Feb")
+    ap.add_argument("--half-life", type=float, default=None,
+                    help="experiment: recency weighting, a date this many days old counts half (default: off)")
+    ap.add_argument("--no-calibration", action="store_true",
+                    help="experiment: serve the raw model, without the logistic correction")
     args = ap.parse_args()
+    planner_module.HALF_LIFE = args.half_life
+    if args.no_calibration:
+        planner_module.CALIBRATION = None
     if args.no_season:
         planner_module.SEASON = set()
     stations = args.stations.upper().split(",")
@@ -201,7 +208,8 @@ if __name__ == "__main__":
     text = report(res)
     if not res.empty:
         text += "\n" + slices(res)
-    name = f"{args.month}-{'-'.join(stations)}" + ("-no-season" if args.no_season else "")
+    name = f"{args.month}-{'-'.join(stations)}" + ("-no-season" if args.no_season else "") \
+        + (f"-hl{args.half_life:g}" if args.half_life else "") + ("-nocal" if args.no_calibration else "")
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / f"backtest-{name}.txt").write_text(text + "\n", encoding="utf-8")
