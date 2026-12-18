@@ -81,9 +81,11 @@ time `m`, fails on delay when `arrival_delay_A - max(departure_delay_B, 0) > s -
    `1 - (1 - p_A)(1 - p_B)(1 - q)`. Without coverage the result is delay-only and says so.
 5. **Outputs:** miss probability with a bootstrap interval, whole-trip success, and the smallest
    slack that keeps risk under the limit, or none.
-6. **Calibration:** delay risk is corrected by a two-parameter logistic fit on the December 2025
-   backtest (CNB only), before cancellation risk is added. The buffer uses the same correction. Shown
-   delay risk stays between about 5% and 92%. January 2026 is not used in the fit.
+6. **Calibration:** delay risk is corrected by a two-parameter logistic fit on the November and
+   December 2025 backtests (CNB only), before cancellation risk is added. The buffer uses the same
+   correction. Shown delay risk stays between about 2% and 96%. A fit on one month alone made the
+   other month worse, so the correction is mild (slope 0.86) and is not a fix for December. January
+   2026 is not used in the fit.
 7. **Alternatives:** trains leaving X from 6 hours before to 24 hours after A's scheduled
    arrival (20 scored, 6 returned), within-limit ones first by likely arrival.
 

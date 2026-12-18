@@ -112,7 +112,7 @@ def test_calibration_floor_and_single_connection_trip():
     cal = planner_module.CALIBRATION
     c = Connection(zero, zero, 600.0, p_cancel=0.02)
     r = assess_connection(c, 10, 0.03, calibration=cal)
-    assert r.buffer_min is None and 0.04 < r.p_delay < 0.06
+    assert r.buffer_min is None and 0.01 < r.p_delay < 0.03
     trip = assess_trip([c], 10, calibration=cal)
     assert trip.p_success == pytest.approx(1 - trip.connections[0].p_miss)
     assert trip.ci_low <= trip.p_success <= trip.ci_high

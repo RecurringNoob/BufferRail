@@ -11,9 +11,11 @@ RAN, FAILED = 0, 1
 SEASON = {11, 12, 1, 2}
 MIN_SEASON, MIN_STATUS = 30, 20
 LOOK_BACK, LOOK_AHEAD, MAX_CANDIDATES = 360, 1440, 20
-# Logistic correction of delay risk (intercept, slope), fitted on the December 2025 backtest at CNB
-# (1,391 cases). Refit if the model changes. Never fit it on January 2026, which is the held-out test.
-CALIBRATION = (-0.2655, 0.5839)
+# Logistic correction of delay risk (intercept, slope), fitted on the November and December 2025
+# backtests at CNB (3,037 cases). A fit on one month alone hurt the other (December fit scored on
+# November: Brier 0.0954 against 0.0859 uncorrected), so this is a deliberate compromise.
+# Refit if the model changes. Never fit it on January 2026, which is the held-out test.
+CALIBRATION = (0.0108, 0.8565)
 
 
 class BadRequest(ValueError):
