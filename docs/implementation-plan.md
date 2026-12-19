@@ -55,7 +55,7 @@ whole dataset into memory.
 - [ ] Redeploy so the API accepts `current`; add a preset that carries a reported delay (for example 60 minutes late)
       next to the plain one. Check the presets were chosen from data before January 2026
 - [x] Always keep the planned train in the alternatives (F9)
-- [ ] Align replay outcome and cutoff with the engine (F7); label the trip interval (F8, labelled only; a joint bootstrap is not built)
+- [x] Align replay outcome and cutoff with the engine (F7); label the trip interval (F8, labelled only; a joint bootstrap is not built)
 - [x] Return training cutoff and sources used in each response
 - [ ] Freeze choices, then run the January 2026 backtest once and report it with intervals
 - [ ] Lock CORS, add throttling and an error alarm; upload `web/` to Amplify

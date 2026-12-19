@@ -13,7 +13,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "services"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common.planner as planner_module  # noqa: E402
-from common.planner import FAILED, RAN, BadRequest, Planner  # noqa: E402
+from common.planner import RAN, BadRequest, Planner  # noqa: E402
 from engine.risk import Connection, assess_connection  # noqa: E402
 from ingest import build, load, prepare  # noqa: E402
 
@@ -36,22 +36,8 @@ def pairs_at(df, station, m, max_pairs, rng):
 
 
 def outcome(planner, a, b, m):
-    """What happened on this run: True missed, False made it, None not recorded."""
-    def on_record(leg, station, field):
-        h = planner.history(leg["train"], station)
-        if not h or leg["start"] not in h["d"]:
-            return None, None
-        i = h["d"].index(leg["start"])
-        return h["s"][i], h[field][i] if h["s"][i] == RAN else None
-
-    station = a["to"]
-    state_a, arrived = on_record(a, station, "a")
-    state_b, departed = on_record(b, station, "p")
-    if FAILED in (state_a, state_b, on_record(b, b["to"], "a")[0]):
-        return True
-    if arrived is None or departed is None:
-        return None
-    return bool(arrived - max(departed, 0) > b["dep"] - a["arr"] - m)
+    """What happened on this run: True missed, False made it, None not recorded. Same rule as the replay."""
+    return planner.outcome(a, b, m)["missed"]
 
 
 def reported(planner, a, stops_before):

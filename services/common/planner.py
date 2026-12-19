@@ -170,21 +170,24 @@ class Planner:
             raise BadRequest(f"train {leg['train']} does not call at {station} {where}")
         return {"station": station, "delay_min": delay}
 
-    def fail_rate(self, leg, station, cutoff):
-        """Share of runs that never served the station. None where only the older source has data."""
+    def fail_rate(self, leg, station, offset, cutoff):
+        """Share of runs that never served the station. None where only the older source has data.
+        `offset` is the scheduled minutes from the run's start to the event, so a run counts once its event
+        (not its start) is before the cutoff, as in series()."""
         h = self.history(leg["train"], station)
         if not h:
             return None
+        day_off = offset // 1440
         s = [s for d, s, n in zip(h["d"], h["s"], h["n"])
-             if n and s in (RAN, FAILED) and (cutoff is None or d < cutoff)]
+             if n and s in (RAN, FAILED) and (cutoff is None or d + day_off < cutoff)]
         return s.count(FAILED) / len(s) if len(s) >= MIN_STATUS else None
 
     def connection(self, a, b, first, trip_day, cutoff, a_series=None, b_series=None):
         """a_series, b_series: replace train A's arrival and train B's departure delays (reported delays, see
         report_series)."""
         station = a["to"]
-        rates = [self.fail_rate(b, station, cutoff), self.fail_rate(b, b["to"], cutoff)]
-        rate_a = self.fail_rate(a, station, cutoff) if first else 0.0
+        rates = [self.fail_rate(b, station, b["dep_off"], cutoff), self.fail_rate(b, b["to"], b["arr_off"], cutoff)]
+        rate_a = self.fail_rate(a, station, a["arr_off"], cutoff) if first else 0.0
         covered = rate_a is not None and None not in rates
         p = 1 - (1 - (rate_a or 0.0)) * (1 - max(r or 0.0 for r in rates))
         conn = Connection(a_series if a_series is not None else self.series(a, station, "a", a["arr_off"], trip_day, cutoff),
@@ -297,6 +300,29 @@ class Planner:
                 top = top[:MAX_SHOWN - 1] + [own]
         return top
 
+    def outcome(self, a, b, m):
+        """What happened on these two runs, by the engine's own rule: the connection is missed when the arrival
+        delay minus the onward departure delay (never below zero) exceeds the slack left after the minimum
+        transfer. Also missed if either train never served the change station or B never reached its destination.
+        Delays are minutes against the schedule; missed is None where the run has no record."""
+        def on_record(leg, station, field):
+            h = self.history(leg["train"], station)
+            if not h or leg["start"] not in h["d"]:
+                return None, None
+            i = h["d"].index(leg["start"])
+            return h["s"][i], (h[field][i] if h["s"][i] == RAN else None)
+
+        station = a["to"]
+        state_a, arrived = on_record(a, station, "a")
+        state_b, departed = on_record(b, station, "p")
+        state_end = on_record(b, b["to"], "a")[0]
+        if FAILED in (state_a, state_b, state_end):
+            return dict(arrived=arrived, departed=departed, missed=True)
+        if arrived is None or departed is None:
+            return dict(arrived=arrived, departed=departed, missed=None)
+        missed = bool(arrived - max(departed, 0) > b["dep"] - a["arr"] - m)
+        return dict(arrived=arrived, departed=departed, missed=missed)
+
     def replay(self, req):
         """What would have been said using only earlier events, then what happened."""
         try:
@@ -306,18 +332,10 @@ class Planner:
         said, legs = self.assess(req, cutoff=cutoff)
         outcome = []
         for a, b in zip(legs, legs[1:]):
-            actual, failed = [], False
-            for leg, off, field, sched in ((a, a["arr_off"], "a", a["arr"]), (b, b["dep_off"], "p", b["dep"])):
-                h = self.history(leg["train"], a["to"])
-                value = None
-                if h and leg["start"] in h["d"]:
-                    i = h["d"].index(leg["start"])
-                    failed |= h["s"][i] == FAILED
-                    value = h[field][i] if h["s"][i] == RAN else None
-                actual.append(None if value is None else sched + value)
-            known = None not in actual
+            o = self.outcome(a, b, said["min_transfer"])
             outcome.append(dict(
-                station=a["to"], arrived=clock(actual[0]) if actual[0] is not None else None,
-                departed=clock(actual[1]) if actual[1] is not None else None,
-                missed=True if failed else (bool(actual[0] + said["min_transfer"] > actual[1]) if known else None)))
+                station=a["to"],
+                arrived=None if o["arrived"] is None else clock(a["arr"] + o["arrived"]),
+                departed=None if o["departed"] is None else clock(b["dep"] + o["departed"]),
+                missed=o["missed"]))
         return dict(known_then=said, outcome=outcome)

@@ -172,7 +172,7 @@ F1 to F4 were reproduced, before the fixes, by [`logs/2026-12-17-repro.py`](logs
 | F4 | Fixed: a later leg is searched over a full week | A long wait is accepted and shown as a large gap |
 | F5 | Fixed: the backtest builds legs and connections through the planner | Scores single connections, not whole trips |
 | F6 | Fixed: `build_layer.sh` is executable; synth and deploy fail without the layer | Not yet deployed |
-| F7 | Replay outcome ignores a destination cancellation of train B; the cancellation cutoff uses start date, not event date | Small mismatch between what was said and what is scored |
+| F7 | Replay outcome ignores a destination cancellation of train B; the cancellation cutoff uses start date, not event date | Fixed: `Planner.outcome` is the one rule for replay and backtest (destination cancellation counts, early departure is not credited), and the cancellation rate cuts by event date as the delay series do |
 | F8 | Mixed and independent trip intervals are products or scaled bounds, not a joint bootstrap | Interval can be too narrow or poorly calibrated. Labelled "sampling range" in the API and page; the method is unchanged |
 | F9 | Only six ranked rows are returned | Fixed: the planned train is always shown, replacing the last row when it ranks below sixth |
 
