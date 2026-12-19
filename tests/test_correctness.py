@@ -238,7 +238,7 @@ def test_buffer_limit_lengthens_the_buffer_and_leaves_probabilities_alone():
     assert trip.connections[0].buffer_min == tight.buffer_min
 
 
-def test_planner_shows_raw_risk_and_advises_the_gap_at_the_buffer_factor(tmp_path, files):
+def test_planner_shows_raw_risk_and_advises_the_gap_at_the_december_factor(tmp_path, files):
     old, new = files
     planner = Planner(ingest.build(prepared(tmp_path, old, new)))
     day = date(2026, 12, 22)
@@ -246,11 +246,13 @@ def test_planner_shows_raw_risk_and_advises_the_gap_at_the_buffer_factor(tmp_pat
     a = planner.leg(LEGS[0], on=day)
     b = planner.leg(LEGS[1], earliest=a["arr"])
     conn, _ = planner.connection(a, b, True, day.toordinal(), None)
-    raw = assess_connection(conn, 10.0, 0.10, buffer_limit=0.10 * planner_module.BUFFER_FACTOR)
+    raw = assess_connection(conn, 10.0, 0.10, buffer_limit=0.10 * planner_module.buffer_factor(day))
     assert planner_module.CALIBRATION is None
     assert shown["p_miss"] == pytest.approx(raw.p_miss)
     assert shown["recommended_slack_min"] == raw.buffer_min
-    assert raw.buffer_min >= assess_connection(conn, 10.0, 0.10).buffer_min
+    plain = assess_connection(conn, 10.0, 0.10).buffer_min
+    assert raw.buffer_min is None or (plain is not None and raw.buffer_min >= plain)  # None: no gap reaches the tighter risk
+    assert planner.assess({"date": day.isoformat(), "legs": LEGS})[0]["advice_limit"] == pytest.approx(0.10 * planner_module.buffer_factor(day))
 
 
 def test_report_kernel_is_off_by_default_and_ignored_for_a_report_outside_the_history(tmp_path, files, monkeypatch):
@@ -264,3 +266,28 @@ def test_report_kernel_is_off_by_default_and_ignored_for_a_report_outside_the_hi
     weighted = planner.report_series(a, current(60), day, None)
     assert weighted.w is not None and len(weighted.w) == len(weighted.arr) and weighted.w.min() > 0
     assert planner.report_series(a, current(1000), day, None).w is None  # nothing like it in the history
+
+
+def test_buffer_factor_follows_the_month_of_the_trip():
+    assert planner_module.BUFFER_FACTOR == 0.7 and planner_module.BUFFER_FACTOR_BY_MONTH == {12: 0.5, 1: 0.5}
+    for month in (12, 1):
+        assert planner_module.buffer_factor(date(2026, month, 15)) == 0.5
+    for month in (2, 3, 10, 11):
+        assert planner_module.buffer_factor(date(2026, month, 15)) == 0.7
+
+
+def test_planner_advises_a_longer_gap_in_december_than_in_february_for_the_same_risk(tmp_path, files):
+    old, new = files
+    planner = Planner(ingest.build(prepared(tmp_path, old, new)))
+    for day, factor in ((date(2026, 12, 22), 0.5), (date(2027, 2, 9), 0.7)):
+        shown = planner.assess({"date": day.isoformat(), "legs": LEGS})[0]["connections"][0]
+        a = planner.leg(LEGS[0], on=day)
+        b = planner.leg(LEGS[1], earliest=a["arr"])
+        conn, _ = planner.connection(a, b, True, day.toordinal(), None)
+        assert shown["recommended_slack_min"] == assess_connection(conn, 10.0, 0.10, buffer_limit=0.10 * factor).buffer_min
+    dec = planner.assess({"date": "2026-12-22", "legs": LEGS})[0]["connections"][0]
+    feb = planner.assess({"date": "2027-02-09", "legs": LEGS})[0]["connections"][0]
+    # a tighter risk never needs a shorter gap; None means no gap reaches it at all
+    assert dec["recommended_slack_min"] is None or (feb["recommended_slack_min"] is not None
+                                                    and dec["recommended_slack_min"] >= feb["recommended_slack_min"])
+    assert planner.assess({"date": "2027-02-09", "legs": LEGS, "limit": 0.2})[0]["advice_limit"] == pytest.approx(0.14)

@@ -18,11 +18,22 @@ LOOK_BACK, LOOK_AHEAD, MAX_CANDIDATES = 360, 1440, 20
 # and for the engine tests. See docs/logs/2026-12-19-model-update.md.
 LEGACY_CALIBRATION = (0.0108, 0.8565)
 CALIBRATION = None
-# The advised gap is solved for a miss risk of limit * BUFFER_FACTOR, while the shown probabilities stay raw.
-# 0.7 reproduces what the old correction did to the gap: on 2026 backtests the advised gap failed 8.2% of the time
-# (median 98 min), the same as the old correction (8.2%, 95 min). Chosen on the 2025 months only.
-# December-like months still overshoot the 10% target (12 to 16%); calibration cannot anticipate that.
+# The advised gap is solved for a miss risk of limit * buffer_factor(trip date), while the shown probabilities stay
+# raw. BUFFER_FACTOR 0.7 reproduces what the retired correction did to the gap (8.2% of advised gaps failing on the
+# 2026 backtests at CNB, median 98 min; chosen on the 2025 months only). December and January use 0.5: December was
+# the worst month at CNB, DDU and LKO in both winters (13.6% of gaps failing at 0.7 against 9.0% in other months).
+# The rule was written down before January 2026 was run (docs/logs/2026-12-19-jan2026-preregistration.md) and passed
+# there: 4.4% failing, median gap 167 min, 2,948 cases at the three junctions. January turned out to be easy
+# (factor 1.0 would have given 8.9%), so 0.5 is conservative there. Revisit with winter 2026-27 data.
 BUFFER_FACTOR = 0.7
+BUFFER_FACTOR_BY_MONTH = {12: 0.5, 1: 0.5}
+
+
+def buffer_factor(trip_date) -> float:
+    """Share of the requested miss risk that the advised gap is solved for, by the month of the trip date."""
+    return BUFFER_FACTOR_BY_MONTH.get(trip_date.month, BUFFER_FACTOR)
+
+
 # Reported delays, optional kernel weighting: past runs whose delay at the reported stop was close to the reported
 # one count more (Gaussian kernel, bandwidth in minutes; None = every run counts the same). OFF: on seven winter
 # months at CNB, bandwidth 40 gained only 0.0011 Brier (interval -0.0019 to -0.0002, best of four variants tried),
@@ -253,7 +264,7 @@ class Planner:
                  for i, (a, b) in enumerate(zip(legs, legs[1:]))]
         try:
             trip = assess_trip([c for c, _ in built], m, limit, seed=seed, calibration=calibration,
-                               buffer_limit=limit * BUFFER_FACTOR)
+                               buffer_limit=limit * buffer_factor(day))
         except ValueError as e:
             raise BadRequest(str(e)) from e
 
@@ -271,7 +282,8 @@ class Planner:
             trip=dict(p_success=trip.p_success, interval=[trip.ci_low, trip.ci_high], method=trip.method,
                       interval_basis=INTERVAL_BASIS),
             alternatives=self.alternatives(legs, day.toordinal(), m, limit, cutoff, seed, a_series, calibration, b_series),
-            limit=limit, min_transfer=m, data=self.training(meta, cutoff),
+            limit=limit, advice_limit=round(limit * buffer_factor(day), 4), min_transfer=m,
+            data=self.training(meta, cutoff),
             current_report=None if report is None else dict(
                 **report, used=a_series is not None, history_days=0 if a_series is None else len(a_series.arr)),
             onward_report=None if onward is None else dict(

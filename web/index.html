@@ -325,6 +325,7 @@ function view(r, happened, replayDate) {
 
   r.connections.forEach((c, i) => {
     const ok = c.p_miss <= r.limit;
+    const adv = r.advice_limit ?? r.limit;  // risk level the advised gap is solved for (tighter than the limit)
     const o = happened && happened[i];
     const cr = i === 0 && r.current_report, ow = i === 0 && r.onward_report;
     const col = ok ? "var(--go)" : "var(--stop)";
@@ -359,10 +360,12 @@ function view(r, happened, replayDate) {
 
       <div class="${adviceCls}">
         ${c.recommended_slack_min === null
-          ? `<strong>No buffer reaches ≤${pct(r.limit)} risk</strong> — cancellation/tail risk alone exceeds your limit.`
+          ? `<strong>No buffer reaches ≤${pct(adv)} risk</strong> (the margin used for gap advice) — cancellation/tail risk alone exceeds it.${ok ? ` Your ≤${pct(r.limit)} target is still met by the current ${c.slack_min} min slack.` : ""}`
           : ok
-            ? `<strong>Current ${c.slack_min} min slack meets your ≤${pct(r.limit)} target</strong> (minimum needed: ${Math.ceil(c.recommended_slack_min)} min).`
-            : `<strong>Buffer advice:</strong> Leave at least <strong>${Math.ceil(c.recommended_slack_min)} min</strong> at ${esc(c.station)} (+${Math.max(0, Math.ceil(c.recommended_slack_min - c.slack_min))} min extra) to keep risk under ${pct(r.limit)}.`}
+            ? (c.slack_min >= c.recommended_slack_min
+              ? `<strong>Current ${c.slack_min} min slack meets your ≤${pct(r.limit)} target</strong> and the ≤${pct(adv)} margin used for gap advice (needs ${Math.ceil(c.recommended_slack_min)} min).`
+              : `<strong>Current ${c.slack_min} min slack meets your ≤${pct(r.limit)} target.</strong> For the ≤${pct(adv)} margin used for gap advice, leave at least ${Math.ceil(c.recommended_slack_min)} min (+${Math.ceil(c.recommended_slack_min - c.slack_min)} min extra).`)
+            : `<strong>Buffer advice:</strong> Leave at least <strong>${Math.ceil(c.recommended_slack_min)} min</strong> at ${esc(c.station)} (+${Math.max(0, Math.ceil(c.recommended_slack_min - c.slack_min))} min extra) to keep risk under ${pct(adv)}.`}
       </div>
 
       ${o ? `<div class="replay-box">

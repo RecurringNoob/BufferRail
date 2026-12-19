@@ -83,7 +83,7 @@ Then set `window.API_URL` in `web/config.js` to the `ApiUrl` stack output, zip `
 ## Model experiments
 
 Backtests at CNB (Nov and Dec 2025, Nov 2026) and what was tried: [model-experiments.md](docs/model-experiments.md). The reported delay helped (Brier gain 0.026 to 0.039). Recency weighting, fog, recent delays and re-fitting the correction did not hold up on a new winter.
-The fixed correction was retired on Dec 19: shown risk is raw and the advised gap is solved at 0.7 times the limit, see
+The fixed correction was retired on Dec 19: shown risk is raw and the advised gap is solved at 0.7 times the limit (0.5 in December and January), see
 [the model update](docs/logs/2026-12-19-model-update.md).
 
 ## Known gaps

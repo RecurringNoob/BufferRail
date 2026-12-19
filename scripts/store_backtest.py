@@ -82,7 +82,7 @@ def run(store_path, station, month, m=10.0, max_pairs=300, limit=0.10):
                 raw = assess_connection(conn, m, limit, n_boot=1)
                 ind = assess_connection(conn, m, limit, min_pairs=10**9, n_boot=1)
                 shown = assess_connection(conn, m, limit, n_boot=1, calibration=pm.CALIBRATION,
-                                          buffer_limit=limit * pm.BUFFER_FACTOR)  # what the API shows and advises
+                                          buffer_limit=limit * pm.buffer_factor(date.fromordinal(day)))  # what the API shows and advises
                 rows.append(dict(day=day, train_a=a["train"], train_b=b["train"], slack=slack,
                                  hour=a["arr"] % 1440 // 60, method=raw.method, n_paired=raw.n_paired,
                                  y=float(y), uncalibrated=raw.p_miss, independent=ind.p_miss,
