@@ -20,6 +20,10 @@ CALIBRATION = (0.0108, 0.8565)
 # Recency weighting of delay history: a date `age` days before the trip counts 0.5 ** (age / HALF_LIFE).
 # None = off (every date counts the same). CALIBRATION was fitted without it, so check calibration again
 # on a backtest before turning this on.
+# The intervals are bootstrap ranges over the past runs. They show how much the estimate would move
+# with a different draw of history, not how wrong the model can be on a new winter.
+INTERVAL_BASIS = "sampling"
+MAX_SHOWN = 6
 HALF_LIFE = None
 
 
@@ -45,6 +49,19 @@ class Planner:
 
     def meta(self):
         return self._load("timetable", [("META", "META")])[0] or {"data_version": "none"}
+
+    @staticmethod
+    def training(meta, cutoff=None):
+        """What the answer was built from: the history window actually used, and where it came from.
+        A replay only sees runs before its date, so its window ends the day before."""
+        out = dict(meta)
+        out.setdefault("sources", [])
+        last = meta.get("to")
+        if cutoff is not None and last:
+            out["history_to"] = min(last, date.fromordinal(cutoff - 1).isoformat())
+        elif last:
+            out["history_to"] = last
+        return out
 
     def train(self, number):
         return self._load("timetable", [(f"T#{number}", "META")])[0]
@@ -217,14 +234,16 @@ class Planner:
             connections.append(dict(
                 station=a["to"], from_train=a["train"], to_train=b["train"],
                 arrives=clock(a["arr"]), departs=clock(b["dep"]), slack_min=conn.slack,
-                p_miss=r.p_miss, interval=[r.ci_low, r.ci_high], history_days=r.n_paired, method=r.method,
+                p_miss=r.p_miss, interval=[r.ci_low, r.ci_high], interval_basis=INTERVAL_BASIS,
+                history_days=r.n_paired, method=r.method,
                 low_data=r.low_data, recommended_slack_min=r.buffer_min,
                 cancellation_risk=r.p_cancel if covered else None))
         return dict(
             connections=connections,
-            trip=dict(p_success=trip.p_success, interval=[trip.ci_low, trip.ci_high], method=trip.method),
+            trip=dict(p_success=trip.p_success, interval=[trip.ci_low, trip.ci_high], method=trip.method,
+                      interval_basis=INTERVAL_BASIS),
             alternatives=self.alternatives(legs, day.toordinal(), m, limit, cutoff, seed, a_series, calibration, b_series),
-            limit=limit, min_transfer=m, data=meta,
+            limit=limit, min_transfer=m, data=self.training(meta, cutoff),
             current_report=None if report is None else dict(
                 **report, used=a_series is not None, history_days=0 if a_series is None else len(a_series.arr)),
             onward_report=None if onward is None else dict(
@@ -258,18 +277,25 @@ class Planner:
             conn, _ = self.connection(a, leg, two, trip_day, cutoff, a_series if two else None,
                                       b_series if two and leg is planned else None)
             arrival = self.series(leg, dest, "a", leg["arr_off"], trip_day, cutoff)
-            if not len(arrival.arr):
+            if not len(arrival.arr) and leg is not planned:
                 continue
             try:
                 r = assess_connection(conn, m, limit, seed=seed, n_boot=500, calibration=calibration)
             except ValueError:
                 continue
+            typical = int(np.median(arrival.arr)) if len(arrival.arr) else 0  # no history: the timetable's time
             out.append(dict(train=leg["train"], name=leg["name"], departs=clock(leg["dep"]),
-                            likely_arrival=clock(leg["arr"] + int(np.median(arrival.arr))),
-                            p_miss=r.p_miss, within_limit=r.p_miss <= limit, low_data=r.low_data,
+                            likely_arrival=clock(leg["arr"] + typical),
+                            p_miss=r.p_miss, within_limit=r.p_miss <= limit, low_data=r.low_data or not len(arrival.arr),
                             planned=leg is planned))
-        return sorted(out, key=lambda x: (not x["within_limit"],
-                                          x["likely_arrival"] if x["within_limit"] else x["p_miss"]))[:6]
+        ranked = sorted(out, key=lambda x: (not x["within_limit"],
+                                            x["likely_arrival"] if x["within_limit"] else x["p_miss"]))
+        top = ranked[:MAX_SHOWN]
+        if not any(x["planned"] for x in top):  # the traveller's own train is always shown, so it can be compared
+            own = next((x for x in ranked if x["planned"]), None)
+            if own:
+                top = top[:MAX_SHOWN - 1] + [own]
+        return top
 
     def replay(self, req):
         """What would have been said using only earlier events, then what happened."""

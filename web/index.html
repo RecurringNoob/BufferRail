@@ -302,12 +302,17 @@ function view(r, happened, replayDate) {
   const sumCls = tripOk ? "" : (r.trip.p_success >= 0.65 ? "mid" : "bad");
   const txtCls = tripOk ? "good-txt" : (r.trip.p_success >= 0.65 ? "warn-txt" : "bad-txt");
 
+  const d = r.data || {};
+  if (d.from && d.history_to) {
+    const src = (d.sources || []).length ? ` Source: ${(d.sources).map(esc).join("; ")}.` : "";
+    h += `<div class="chips" style="margin:0 0 .6rem"><span class="chip" title="Delay history this answer was built from">Built from runs ${esc(d.from)} to ${esc(d.history_to)}.${src}</span></div>`;
+  }
   h += `<section class="card summary ${sumCls}">
     <div>
       <div class="section-label">${happened ? `Replay Snapshot (As Known Before ${esc(replayDate)})` : "Whole-Trip Success Probability"}</div>
       <div class="big-num ${txtCls}">${pct(r.trip.p_success)} chance whole trip holds</div>
       <div class="chips">
-        <span class="chip">95% CI: ${pct(r.trip.interval[0])} – ${pct(r.trip.interval[1])}</span>
+        <span class="chip" title="Range from resampling past runs. It does not include model error on a new winter.">Sampling range 95%: ${pct(r.trip.interval[0])} – ${pct(r.trip.interval[1])}</span>
         <span class="chip">Method: ${esc(r.trip.method)}</span>
         <span class="chip">Min transfer: ${r.min_transfer} min</span>
         <span class="chip">Risk limit: ${pct(r.limit)}</span>
@@ -331,7 +336,7 @@ function view(r, happened, replayDate) {
           <div class="big-num ${ok ? "good-txt" : "bad-txt"}">${pct(c.p_miss)} miss risk</div>
         </div>
         <div class="chips">
-          <span class="chip">95% CI: ${pct(c.interval[0])} – ${pct(c.interval[1])}</span>
+          <span class="chip" title="Range from resampling past runs. It does not include model error on a new winter.">Sampling range 95%: ${pct(c.interval[0])} – ${pct(c.interval[1])}</span>
           <span class="chip">${c.history_days} paired days (${esc(c.method)})</span>
           ${c.low_data ? `<span class="chip" style="color:var(--warn);border-color:#f59e0b">Low data</span>` : ""}
           ${c.cancellation_risk === null ? `<span class="chip">Delay-only (no cancel history)</span>` : `<span class="chip">Cancel risk: ${pct1(c.cancellation_risk)}</span>`}
@@ -363,7 +368,7 @@ function view(r, happened, replayDate) {
       ${o ? `<div class="replay-box">
         <div class="replay-col">
           <h4>Predicted before ${esc(replayDate)}</h4>
-          <div><strong>${pct(c.p_miss)} miss risk</strong> (CI ${pct(c.interval[0])}–${pct(c.interval[1])})</div>
+          <div><strong>${pct(c.p_miss)} miss risk</strong> (sampling range ${pct(c.interval[0])}–${pct(c.interval[1])})</div>
         </div>
         <div class="replay-col">
           <h4>Realised outcome</h4>

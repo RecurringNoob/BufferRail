@@ -158,7 +158,7 @@ Every item is `{pk, sk, d: <JSON string>}`.
 | `GET /v1/health` | Data version and range | Built |
 | `POST /v1/parse` | Free text to itinerary | Planned |
 
-To add: training cutoff and sources used in each assessment response.
+Each assessment response carries `data.from`, `data.history_to` (the last day of history used; for a replay, the day before the replay date) and `data.sources` (the datasets the rows came from, or "synthetic sample data"). Intervals carry `interval_basis: "sampling"`: they are bootstrap ranges over past runs and do not include model error on a new winter.
 
 ## Known limits in the code
 
@@ -173,8 +173,8 @@ F1 to F4 were reproduced, before the fixes, by [`logs/2026-12-17-repro.py`](logs
 | F5 | Fixed: the backtest builds legs and connections through the planner | Scores single connections, not whole trips |
 | F6 | Fixed: `build_layer.sh` is executable; synth and deploy fail without the layer | Not yet deployed |
 | F7 | Replay outcome ignores a destination cancellation of train B; the cancellation cutoff uses start date, not event date | Small mismatch between what was said and what is scored |
-| F8 | Mixed and independent trip intervals are products or scaled bounds, not a joint bootstrap | Interval can be too narrow or poorly calibrated |
-| F9 | Only six ranked rows are returned | The planned train can drop out of the list |
+| F8 | Mixed and independent trip intervals are products or scaled bounds, not a joint bootstrap | Interval can be too narrow or poorly calibrated. Labelled "sampling range" in the API and page; the method is unchanged |
+| F9 | Only six ranked rows are returned | Fixed: the planned train is always shown, replacing the last row when it ranks below sixth |
 
 ## Reliability, security, observability
 

@@ -82,6 +82,17 @@ def ints(s):
     return [None if pd.isna(x) else int(x) for x in s]
 
 
+SOURCE_NAMES = {0: "pjay-in/indian-railways-delays (older config)", 1: "pjay-in/indian-railways-delays (newer config)"}
+
+
+def sources(df, synthetic=False):
+    """Which datasets the rows came from, for the answer to name."""
+    if synthetic:
+        return ["synthetic sample data"]
+    kinds = sorted(int(k) for k in df["n"].dropna().unique()) if "n" in df else []
+    return [SOURCE_NAMES[k] for k in kinds if k in SOURCE_NAMES]
+
+
 def build(df, names=None, synthetic=False):
     store = LocalStore()
     for number, g in df.groupby("train_number", sort=False):
@@ -102,7 +113,8 @@ def build(df, names=None, synthetic=False):
     store.put("timetable", "STATIONS", "ALL", [[c, (names or {}).get(c, c)] for c in codes])
     store.put("timetable", "META", "META", {
         "data_version": time.strftime("%Y%m%dT%H%M%S"), "synthetic": synthetic,
-        "from": str(df["start_date"].min().date()), "to": str(df["start_date"].max().date())})
+        "from": str(df["start_date"].min().date()), "to": str(df["start_date"].max().date()),
+        "sources": sources(df, synthetic)})
     return store
 
 
