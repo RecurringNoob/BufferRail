@@ -291,3 +291,15 @@ def test_planner_advises_a_longer_gap_in_december_than_in_february_for_the_same_
     assert dec["recommended_slack_min"] is None or (feb["recommended_slack_min"] is not None
                                                     and dec["recommended_slack_min"] >= feb["recommended_slack_min"])
     assert planner.assess({"date": "2027-02-09", "legs": LEGS, "limit": 0.2})[0]["advice_limit"] == pytest.approx(0.14)
+
+
+def test_store_backtest_with_a_simulated_report(tmp_path, files):
+    import store_backtest
+    store = ingest.build(prepared(tmp_path, *files))
+    path = tmp_path / "store.json.gz"
+    store.save(path)
+    res = store_backtest.run(str(path), "BBB", "2026-12", report_stops=1)
+    assert len(res) and res.cond.notna().any()
+    r = res.dropna(subset=["buffer", "buffer_rep"])
+    assert len(r) and set(r.broke_rep.unique()) <= {0.0, 1.0}
+    assert (r.buffer_rep >= 10).all()

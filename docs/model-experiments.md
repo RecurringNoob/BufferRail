@@ -9,7 +9,8 @@ with that half-life, `-nocal` means no calibration correction.
 ## Summary
 
 - Nothing tried so far produced a gain that held on a winter it was not tuned on.
-- **Kept:** the calibration correction (0.0108, 0.8565), as a safety margin on the advised gap. Recency weighting exists as an option and is **off**.
+- **Superseded on 19 Dec:** this file records the CNB experiments up to 18 Dec, including the decision to keep the calibration correction. The correction was later retired (shown risk is raw) and the advised gap is solved at 0.7 times the limit, 0.5 in December and January; see [the model update](logs/2026-12-19-model-update.md). Sections below are kept as written.
+- **Was kept then:** the calibration correction (0.0108, 0.8565), as a safety margin on the advised gap. Recency weighting exists as an option and is **off**.
 - **Not built:** fog, recent junction delays, gradient-boosted trees.
 - The correction did not improve Brier on November 2026 (the raw model scored 0.0025 better), but it keeps the
   advised gap near target in all three sets, so it stays. See "Decision: keep the correction".
@@ -27,7 +28,7 @@ with that half-life, `-nocal` means no calibration correction.
 
 November and December 2025 were used to fit the correction and to choose settings, so they are fit checks.
 November 2026 is the first test on data nothing was tuned on (a different winter, from the newer delay folder).
-January 2026 is untouched and reserved for one final run.
+January 2026 was held out of this file and run once on 19 Dec, for the advised-gap rule only (section 8 of the model update: 4.4% failing).
 
 ## 1. Headroom check on the case files
 
@@ -110,7 +111,7 @@ crossing zero) and by +0.008 to +0.012 when fitted on one month and scored on th
 - **Pairing by date:** the model is level with independent sampling in every set (Nov 2026: 0.0775 against 0.0752
   raw). Pairing adds no measurable value yet; most real connections have too few shared dates.
 
-## Decision: keep the correction (checked with `--no-calibration`)
+## Decision at the time: keep the correction (checked with `--no-calibration`; retired on 19 Dec, see the top of this file)
 
 Same three backtests with the raw model (`-nocal` files), against the corrected runs:
 

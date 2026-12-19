@@ -57,7 +57,7 @@ whole dataset into memory.
 - [x] Always keep the planned train in the alternatives (F9)
 - [x] Align replay outcome and cutoff with the engine (F7); label the trip interval (F8, labelled only; a joint bootstrap is not built)
 - [x] Return training cutoff and sources used in each response
-- [ ] Freeze choices, then run the January 2026 backtest once and report it with intervals
+- [x] Freeze choices, then run the January 2026 backtest once and report it with intervals (done 19 Dec: [model update, section 8](logs/2026-12-19-model-update.md))
 - [ ] Lock CORS, add throttling and an error alarm; upload `web/` to Amplify
 - [ ] Load test warm and cold; publish p50, p95 and cost per 1,000 assessments. A busy junction
       loads every departing train before the 20-candidate cap, so test one

@@ -21,8 +21,8 @@ Connection-risk planner for Indian trains in winter fog: probability of missing 
 | `services/common/` | Planner (itinerary, alternatives, replay) and local/DynamoDB store |
 | `services/api/handler.py` | `/v1/health`, `/v1/stations`, `/v1/assess` (optional `current` delay report), `/v1/replay` |
 | `scripts/ingest.py` | Delay parquet files to serving items; derives the timetable from them |
-| `scripts/store_backtest.py` | The same backtest straight from `build/store.json.gz`, no raw parquet, with a buffer check |
-| `scripts/backtest.py` | Weekly expanding-window backtest, three baselines, buffer check. Options `--half-life`, `--no-calibration`, `--report-stops K` |
+| `scripts/store_backtest.py` | The same backtest straight from `build/store.json.gz`, no raw parquet, with a buffer check; `--report-stops K` checks the advised gap given a reported delay |
+| `scripts/backtest.py` | Weekly expanding-window backtest, three baselines, buffer check. Options `--half-life`, `--report-stops K` (`--no-calibration` is a no-op since the correction was retired) |
 | `scripts/eda_features.py` | Feature analysis on the raw delay files for one station |
 | `scripts/fog_test.py`, `fog_transfer.py`, `recent_test.py`, `fetch_weather.py` | Negative-result experiments (fog, recent delays) and the weather download |
 | `scripts/find_trips.py` | Lists connections with enough shared history, to pick demo trips |

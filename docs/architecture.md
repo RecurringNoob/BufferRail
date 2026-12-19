@@ -22,8 +22,9 @@ single-train delay predictor.
 
 Success criteria:
 
-- Calibration is reported on January 2026 (reliability curve, Brier score, expected calibration
-  error), tuned on December 2025, against three baselines, with a check that buffers hold.
+- January 2026 is reported once, as held out: the advised-gap failing share (4.4%, rule fixed in advance, see
+  `docs/logs/2026-12-19-jan2026-preregistration.md`), Brier of the raw model, and the reported-delay gain. The shown
+  probabilities are raw; the fixed correction was retired.
 - `POST /v1/assess` warm p95 of 500 ms without an LLM and 3 s with one; cold starts reported.
 - Works with live data switched off, and says which data it used.
 - Runs on AWS, deploys from code, ships with a cost estimate.
@@ -62,7 +63,7 @@ only parses and words.
 | Store: local file or DynamoDB | `services/common/store.py` | Built |
 | API | `services/api/handler.py` | Built: health, stations, assess, replay. `/v1/parse` planned |
 | Ingest | `scripts/ingest.py` | Partial: no versioning or S3 |
-| Backtest | `scripts/backtest.py` | Built: scores the served path; run on real data at CNB. Options `--half-life`, `--no-calibration`, `--report-stops` |
+| Backtest | `scripts/backtest.py` | Built: scores the served path; run on real data at CNB. Options `--half-life`, `--report-stops` (`--no-calibration` does nothing now that the correction is retired); `scripts/store_backtest.py` runs the same from the store, with `--report-stops` and a buffer check |
 | Experiments | `scripts/fog_test.py`, `fog_transfer.py`, `recent_test.py`, `eda_features.py` | Built: negative results and feature analysis, see [model-experiments.md](model-experiments.md) |
 | Frontend | `web/` | Partial: static HTML, up to four legs, three CNB presets with one-click assess and replay, optional field for the train's current delay. Hosted on Amplify by manual upload |
 | Infrastructure | `infra/` (CDK, Python) | Partial: synthesizes, not deployed |
