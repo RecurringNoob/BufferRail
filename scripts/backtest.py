@@ -111,7 +111,8 @@ def run(df, stations, month, m=10.0, max_pairs=300, limit=0.10, report_stops=Non
                 y = outcome(planner, a, b, m)
                 if y is None:
                     continue
-                r = assess_connection(conn, m, limit, n_boot=1, calibration=planner_module.CALIBRATION)
+                r = assess_connection(conn, m, limit, n_boot=1, calibration=planner_module.CALIBRATION,
+                                      buffer_limit=limit * planner_module.BUFFER_FACTOR)
                 raw = assess_connection(conn, m, limit, n_boot=1)
                 ind = assess_connection(conn, m, limit, min_pairs=10**9, n_boot=1)
                 mean = float(conn.a.arr.mean() - max(conn.b.dep.mean(), 0) > slack - m)

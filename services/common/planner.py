@@ -12,11 +12,26 @@ SEASON = {11, 12, 1, 2}
 MIN_SEASON, MIN_STATUS = 30, 20
 MIN_REPORT = 20  # past runs that must carry both stops before a reported delay is used
 LOOK_BACK, LOOK_AHEAD, MAX_CANDIDATES = 360, 1440, 20
-# Logistic correction of delay risk (intercept, slope), fitted on the November and December 2025
-# backtests at CNB (3,037 cases). A fit on one month alone hurt the other (December fit scored on
-# November: Brier 0.0954 against 0.0859 uncorrected), so this is a deliberate compromise.
-# Refit if the model changes. Never fit it on January 2026, which is the held-out test.
-CALIBRATION = (0.0108, 0.8565)
+# The logistic correction of delay risk (intercept, slope) fitted on the November and December 2025 backtests at
+# CNB is retired: on seven winter months it scored worse than the raw model (Brier +0.0008, 95% interval
+# +0.0003 to +0.0012), and its only job, a longer advised gap, is now done by BUFFER_FACTOR. Kept for reference
+# and for the engine tests. See docs/logs/2026-12-19-model-update.md.
+LEGACY_CALIBRATION = (0.0108, 0.8565)
+CALIBRATION = None
+# The advised gap is solved for a miss risk of limit * BUFFER_FACTOR, while the shown probabilities stay raw.
+# 0.7 reproduces what the old correction did to the gap: on 2026 backtests the advised gap failed 8.2% of the time
+# (median 98 min), the same as the old correction (8.2%, 95 min). Chosen on the 2025 months only.
+# December-like months still overshoot the 10% target (12 to 16%); calibration cannot anticipate that.
+BUFFER_FACTOR = 0.7
+# Reported delays, optional kernel weighting: past runs whose delay at the reported stop was close to the reported
+# one count more (Gaussian kernel, bandwidth in minutes; None = every run counts the same). OFF: on seven winter
+# months at CNB, bandwidth 40 gained only 0.0011 Brier (interval -0.0019 to -0.0002, best of four variants tried),
+# was slightly worse at 121 to 180 minutes late, and made more of the worst underpredictions (14 against 9 missed
+# connections predicted under 30%). If the report is far outside what past runs showed (less than KERNEL_MIN_MASS
+# runs' worth of weight within reach), the weights would only pick out the few most extreme runs, so the
+# unweighted method is used even when this is on.
+REPORT_BANDWIDTH = None
+KERNEL_MIN_MASS = 10
 # Recency weighting of delay history: a date `age` days before the trip counts 0.5 ** (age / HALF_LIFE).
 # None = off (every date counts the same). CALIBRATION was fitted without it, so check calibration again
 # on a backtest before turning this on.
@@ -119,16 +134,19 @@ class Planner:
                 if s == RAN and v is not None and (cutoff is None or d + day_off < cutoff)] if h else []
         return self._series_from(rows, leg, trip_day)
 
-    def _series_from(self, rows, leg, trip_day):
-        """(date, delay) rows to a Series: winter filter, alignment to the trip date, optional recency weights."""
-        season = [r for r in rows if date.fromordinal(r[0]).month in SEASON]
+    def _series_from(self, rows, leg, trip_day, weights=None):
+        """(date, delay) rows to a Series: winter filter, alignment to the trip date, optional weights
+        (`weights`, one per row) and optional recency weights."""
+        keep = list(range(len(rows)))
+        season = [i for i in keep if date.fromordinal(rows[i][0]).month in SEASON]
         if date.fromordinal(trip_day).month in SEASON and len(season) >= MIN_SEASON:
-            rows = season
-        d = np.array([r[0] for r in rows], int) - (leg["start"] - trip_day)
-        v = np.array([r[1] for r in rows], float)
-        w = None
+            keep = season
+        d = np.array([rows[i][0] for i in keep], int) - (leg["start"] - trip_day)
+        v = np.array([rows[i][1] for i in keep], float)
+        w = None if weights is None else np.asarray(weights, float)[keep]
         if HALF_LIFE and len(d):  # d is aligned to the trip date, so both legs of a pair get the same weight
-            w = 0.5 ** (np.maximum(trip_day - d, 0) / HALF_LIFE)
+            recent = 0.5 ** (np.maximum(trip_day - d, 0) / HALF_LIFE)
+            w = recent if w is None else w * recent
         return Series(d, v, v, w)
 
     def report_series(self, leg, report, trip_day, cutoff, onward=False):
@@ -144,11 +162,17 @@ class Planner:
         up = {d: (a if a is not None else p) for d, a, p, s in zip(h_up["d"], h_up["a"], h_up["p"], h_up["s"])
               if s == RAN and (a is not None or p is not None)}
         day_off = offset // 1440
-        rows = [(d, report["delay_min"] + v - up[d]) for d, v, s in zip(h_end["d"], h_end[field], h_end["s"])
-                if s == RAN and v is not None and d in up and (cutoff is None or d + day_off < cutoff)]
-        if len(rows) < MIN_REPORT:
+        found = [(d, v, up[d]) for d, v, s in zip(h_end["d"], h_end[field], h_end["s"])
+                 if s == RAN and v is not None and d in up and (cutoff is None or d + day_off < cutoff)]
+        if len(found) < MIN_REPORT:
             return None
-        return self._series_from(rows, leg, trip_day)
+        rows = [(d, report["delay_min"] + v - u) for d, v, u in found]
+        weights = None
+        if REPORT_BANDWIDTH:  # runs that were as late at the reported stop as this one count more
+            gap = np.array([u for _, _, u in found], float) - report["delay_min"]
+            near = np.exp(-0.5 * (gap / REPORT_BANDWIDTH) ** 2)
+            weights = near + 1e-6 if near.sum() >= KERNEL_MIN_MASS else None  # else too few look like this one
+        return self._series_from(rows, leg, trip_day, weights)
 
     def parse_report(self, req, leg, key="current"):
         """The traveller's report: {"station": code, "delay_min": minutes} or None.
@@ -228,7 +252,8 @@ class Planner:
                                  b_series if i == 0 else None)
                  for i, (a, b) in enumerate(zip(legs, legs[1:]))]
         try:
-            trip = assess_trip([c for c, _ in built], m, limit, seed=seed, calibration=calibration)
+            trip = assess_trip([c for c, _ in built], m, limit, seed=seed, calibration=calibration,
+                               buffer_limit=limit * BUFFER_FACTOR)
         except ValueError as e:
             raise BadRequest(str(e)) from e
 

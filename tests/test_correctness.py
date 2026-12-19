@@ -100,7 +100,7 @@ def test_backtest_picks_pairs_from_earlier_data_only(tmp_path, files):
 def test_calibrated_buffer_keeps_shown_risk_within_limit(limit):
     delays = np.arange(200)
     a, b = Series(np.arange(200), delays, delays), Series(np.arange(200), delays * 0, delays * 0)
-    cal = planner_module.CALIBRATION
+    cal = planner_module.LEGACY_CALIBRATION
     buffer = assess_connection(Connection(a, b, 30.0), 10, limit, calibration=cal).buffer_min
     assert assess_connection(Connection(a, b, buffer), 10, limit, calibration=cal).p_miss <= limit
     assert assess_connection(Connection(a, b, buffer - 1), 10, limit, calibration=cal).p_miss > limit
@@ -109,7 +109,7 @@ def test_calibrated_buffer_keeps_shown_risk_within_limit(limit):
 def test_calibration_floor_and_single_connection_trip():
     days = np.arange(100)
     zero = Series(days, days * 0, days * 0)
-    cal = planner_module.CALIBRATION
+    cal = planner_module.LEGACY_CALIBRATION
     c = Connection(zero, zero, 600.0, p_cancel=0.02)
     r = assess_connection(c, 10, 0.03, calibration=cal)
     assert r.buffer_min is None and 0.01 < r.p_delay < 0.03
@@ -221,3 +221,46 @@ def test_onward_train_that_starts_at_the_change_station_cannot_be_reported(tmp_p
     planner = Planner(ingest.build(prepared(tmp_path, old, new)))
     with pytest.raises(planner_module.BadRequest):  # 90002 starts at BBB: no earlier stop exists
         planner.assess({"date": "2026-12-22", "legs": LEGS, "onward": {"station": "AAA", "delay_min": 30}})
+
+
+def test_buffer_limit_lengthens_the_buffer_and_leaves_probabilities_alone():
+    delays = np.arange(200)
+    a, b = Series(np.arange(200), delays, delays), Series(np.arange(200), delays * 0, delays * 0)
+    c = Connection(a, b, 60.0, p_cancel=0.02)
+    base = assess_connection(c, 10, 0.10)
+    same = assess_connection(c, 10, 0.10, buffer_limit=0.10)
+    tight = assess_connection(c, 10, 0.10, buffer_limit=0.07)
+    assert same.buffer_min == base.buffer_min and tight.p_miss == base.p_miss and tight.p_delay == base.p_delay
+    assert tight.buffer_min > base.buffer_min
+    assert assess_connection(Connection(a, b, tight.buffer_min, 0.02), 10, 0.10).p_miss <= 0.07
+    assert assess_connection(Connection(a, b, tight.buffer_min - 1, 0.02), 10, 0.10).p_miss > 0.07
+    trip = assess_trip([c], 10, 0.10, buffer_limit=0.07)
+    assert trip.connections[0].buffer_min == tight.buffer_min
+
+
+def test_planner_shows_raw_risk_and_advises_the_gap_at_the_buffer_factor(tmp_path, files):
+    old, new = files
+    planner = Planner(ingest.build(prepared(tmp_path, old, new)))
+    day = date(2026, 12, 22)
+    shown = planner.assess({"date": day.isoformat(), "legs": LEGS})[0]["connections"][0]
+    a = planner.leg(LEGS[0], on=day)
+    b = planner.leg(LEGS[1], earliest=a["arr"])
+    conn, _ = planner.connection(a, b, True, day.toordinal(), None)
+    raw = assess_connection(conn, 10.0, 0.10, buffer_limit=0.10 * planner_module.BUFFER_FACTOR)
+    assert planner_module.CALIBRATION is None
+    assert shown["p_miss"] == pytest.approx(raw.p_miss)
+    assert shown["recommended_slack_min"] == raw.buffer_min
+    assert raw.buffer_min >= assess_connection(conn, 10.0, 0.10).buffer_min
+
+
+def test_report_kernel_is_off_by_default_and_ignored_for_a_report_outside_the_history(tmp_path, files, monkeypatch):
+    old, new = files
+    planner = Planner(ingest.build(prepared(tmp_path, old, new)))
+    day = date(2026, 12, 22).toordinal()
+    a = planner.leg(LEGS[0], on=date(2026, 12, 22))
+    assert planner_module.REPORT_BANDWIDTH is None
+    assert planner.report_series(a, current(60), day, None).w is None
+    monkeypatch.setattr(planner_module, "REPORT_BANDWIDTH", 40)
+    weighted = planner.report_series(a, current(60), day, None)
+    assert weighted.w is not None and len(weighted.w) == len(weighted.arr) and weighted.w.min() > 0
+    assert planner.report_series(a, current(1000), day, None).w is None  # nothing like it in the history

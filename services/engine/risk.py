@@ -169,35 +169,40 @@ def _core(c: Connection, m, limit, min_pairs, n_boot, rng):
     return dict(x=x, ok=None, common=None, p=p, lo=float(lo), hi=float(hi), n=n, method="independent", wt=wt)
 
 
-def _risk(c: Connection, core, m, limit, min_pairs, calibration=None) -> ConnectionRisk:
+def _risk(c: Connection, core, m, limit, min_pairs, calibration=None, buffer_limit=None) -> ConnectionRisk:
     q = c.p_cancel
     p, lo, hi = (calibrate(core[k], calibration) for k in ("p", "lo", "hi"))
     return ConnectionRisk(
         p_miss=_combine(p, q), ci_low=_combine(lo, q), ci_high=_combine(hi, q),
         p_delay=p, p_cancel=q, n_paired=core["n"], method=core["method"],
-        low_data=core["n"] < min_pairs, buffer_min=_buffer(core["x"], m, limit, q, calibration, core["wt"]),
+        low_data=core["n"] < min_pairs, buffer_min=_buffer(core["x"], m, limit if buffer_limit is None else buffer_limit, q, calibration,
+                           core["wt"]),
     )
 
 
 def assess_connection(c: Connection, min_transfer: float = 10.0, limit: float = 0.10,
-                      min_pairs: int = 30, n_boot: int = 2000, seed: int = 0, calibration=None) -> ConnectionRisk:
+                      min_pairs: int = 30, n_boot: int = 2000, seed: int = 0, calibration=None,
+                      buffer_limit: float | None = None) -> ConnectionRisk:
+    """buffer_limit: miss risk the recommended buffer is solved for. None = `limit`. A value below `limit` gives\n    a longer, safer buffer without touching the probabilities that are shown."""
     rng = np.random.default_rng(seed)
     return _risk(c, _core(c, min_transfer, limit, min_pairs, n_boot, rng), min_transfer, limit, min_pairs,
-                 calibration)
+                 calibration, buffer_limit)
 
 
 def assess_trip(conns: list[Connection], min_transfer: float = 10.0, limit: float = 0.10,
-                min_pairs: int = 30, n_boot: int = 2000, seed: int = 0, calibration=None) -> TripRisk:
-    """All connections must hold on the same service date. Seeded: same inputs, same answer."""
+                min_pairs: int = 30, n_boot: int = 2000, seed: int = 0, calibration=None,
+                buffer_limit: float | None = None) -> TripRisk:
+    """All connections must hold on the same service date. Seeded: same inputs, same answer.
+    buffer_limit as in assess_connection."""
     rng = np.random.default_rng(seed)
     cores = [_core(c, min_transfer, limit, min_pairs, n_boot, rng) for c in conns]
-    risks = [_risk(c, k, min_transfer, limit, min_pairs) for c, k in zip(conns, cores)]
+    risks = [_risk(c, k, min_transfer, limit, min_pairs, None, buffer_limit) for c, k in zip(conns, cores)]
 
     def result(success, lo, hi, n_dates, method):
         if calibration is None:
             return TripRisk(risks, success, lo, hi, n_dates, method)
         # Correct each connection, keeping the dependence between legs that the raw estimate found.
-        shown = [_risk(c, k, min_transfer, limit, min_pairs, calibration) for c, k in zip(conns, cores)]
+        shown = [_risk(c, k, min_transfer, limit, min_pairs, calibration, buffer_limit) for c, k in zip(conns, cores)]
         before = float(np.prod([1 - r.p_miss for r in risks]))
         after = float(np.prod([1 - r.p_miss for r in shown]))
         if before > 0:

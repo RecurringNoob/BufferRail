@@ -21,6 +21,7 @@ Connection-risk planner for Indian trains in winter fog: probability of missing 
 | `services/common/` | Planner (itinerary, alternatives, replay) and local/DynamoDB store |
 | `services/api/handler.py` | `/v1/health`, `/v1/stations`, `/v1/assess` (optional `current` delay report), `/v1/replay` |
 | `scripts/ingest.py` | Delay parquet files to serving items; derives the timetable from them |
+| `scripts/store_backtest.py` | The same backtest straight from `build/store.json.gz`, no raw parquet, with a buffer check |
 | `scripts/backtest.py` | Weekly expanding-window backtest, three baselines, buffer check. Options `--half-life`, `--no-calibration`, `--report-stops K` |
 | `scripts/eda_features.py` | Feature analysis on the raw delay files for one station |
 | `scripts/fog_test.py`, `fog_transfer.py`, `recent_test.py`, `fetch_weather.py` | Negative-result experiments (fog, recent delays) and the weather download |
@@ -82,6 +83,8 @@ Then set `window.API_URL` in `web/config.js` to the `ApiUrl` stack output, zip `
 ## Model experiments
 
 Backtests at CNB (Nov and Dec 2025, Nov 2026) and what was tried: [model-experiments.md](docs/model-experiments.md). The reported delay helped (Brier gain 0.026 to 0.039). Recency weighting, fog, recent delays and re-fitting the correction did not hold up on a new winter.
+The fixed correction was retired on Dec 19: shown risk is raw and the advised gap is solved at 0.7 times the limit, see
+[the model update](docs/logs/2026-12-19-model-update.md).
 
 ## Known gaps
 
