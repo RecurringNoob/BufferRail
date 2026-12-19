@@ -201,6 +201,41 @@ Real-data results (CNB, simulated report; Brier on the cases that have a record 
   Reports taken 1 stop before were not run: they are close to a trivial case. The estimate stays a delay-only risk: it
   carries no correction, and no cancellation adjustment beyond the usual one.
 
+## 9. Onward-train report (built and tested Dec 19)
+
+The same idea for train B: if the traveller can read B's current delay at an earlier stop (a live-status app), B's
+departure delay at the change station is that delay plus what B added or lost between the two stops on each past
+date. A late B saves a connection, so this is the other half of the risk. API: `"onward": {"station", "delay_min"}`;
+the train must have a stop before the change station. Without a report on A, the estimate uses A's usual delays.
+
+- **Backtest:** `--report-onward K` simulates it from B's actual delay K stops before the change station on the run
+  that leaves it. With `--report-stops` as well, the report also scores both reports together (`conditional_both`);
+  the rows then use only cases where every report exists, so the three predictions compare on the same cases.
+- **Synthetic check only** (every stop of a train shares one delay, so this overstates the effect): both reported,
+  Brier 0.0100 against 0.0901 unreported; one report alone was worse than none because disruption is shared between
+  trains in that generator, the weakness described in section 8. Real data decides.
+- **Real-data results** (CNB, report 3 stops before the change station, simulated from the actual run; Brier change
+  against the unreported raw prediction on the same cases, 95% CI by date):
+
+| Run | Cases | Brier change |
+| --- | --- | --- |
+| Dec 2025, onward report alone | 1,053 | -0.0049 (-0.0081 to -0.0013) |
+| Nov 2026, onward report alone | 1,016 | -0.0005 (-0.0024 to +0.0015) |
+| Nov 2026, first-train report alone (same 661 cases as below) | 661 | -0.0285 (-0.0422 to -0.0175) |
+| Nov 2026, both reports, against first-train report alone | 661 | -0.0025 (-0.0050 to -0.0002) |
+| Nov 2026, both reports, against no report | 661 | -0.0310 (-0.0449 to -0.0200) |
+
+- **The onward report is a small effect**, roughly a tenth of the first-train report. It helps in December 2025, is
+  indistinguishable from zero alone in Nov 2026, and adds 0.0025 on top of the first-train report.
+- **Where it helps:** when the onward train is reported 30+ minutes late, and on gaps under 60 minutes (Brier change
+  -0.008 in Dec 2025 and -0.0026 in Nov 2026 when it was 30+ late; +0.0002 and +0.0008 when it was not). Observed miss
+  rate was lower when it was late (7.7% against 15.8% in Nov 2026; 17.2% against 26.0% in Dec 2025).
+- **Where it is off:** reported on time or under 10 minutes late, it predicts 18% to 20% where 13.5% (Nov 2026) and
+  25% (Dec 2025) were observed; reported 60+ minutes late in Dec 2025 it predicts 8.0% against 14.3% observed, so it
+  trusts a late onward train too much. The first train can still be later than the onward train, even then.
+- **Decision:** keep it as an optional input, documented as a modest effect. It is not a headline result; the first-train
+  report is.
+
 ## Caveats for the writeup
 
 - One junction (CNB); two winters; the 2025 months are fit checks, not independent tests.

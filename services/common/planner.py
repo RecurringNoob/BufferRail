@@ -114,36 +114,43 @@ class Planner:
             w = 0.5 ** (np.maximum(trip_day - d, 0) / HALF_LIFE)
         return Series(d, v, v, w)
 
-    def report_series(self, leg, report, trip_day, cutoff):
-        """Arrival delays at the end of `leg`, given that the train is already `report["delay_min"]` late at an
-        earlier stop: that delay plus what the train added or lost between the two stops on each past date.
+    def report_series(self, leg, report, trip_day, cutoff, onward=False):
+        """Delays of `leg` at the change station, given that the train is already `report["delay_min"]` late at
+        another stop: that delay plus what the train added or lost between the two stops on each past date.
+        First train (onward False): arrival delays at the end of the leg, report taken before it.
+        Onward train (onward True): departure delays at the start of the leg, report taken before it.
         None where fewer than MIN_REPORT past runs have both stops (the report is then not used)."""
-        h_to, h_up = self.history(leg["train"], leg["to"]), self.history(leg["train"], report["station"])
-        if not h_to or not h_up:
+        end, field, offset = (leg["frm"], "p", leg["dep_off"]) if onward else (leg["to"], "a", leg["arr_off"])
+        h_end, h_up = self.history(leg["train"], end), self.history(leg["train"], report["station"])
+        if not h_end or not h_up:
             return None
         up = {d: (a if a is not None else p) for d, a, p, s in zip(h_up["d"], h_up["a"], h_up["p"], h_up["s"])
               if s == RAN and (a is not None or p is not None)}
-        day_off = leg["arr_off"] // 1440
-        rows = [(d, report["delay_min"] + v - up[d]) for d, v, s in zip(h_to["d"], h_to["a"], h_to["s"])
+        day_off = offset // 1440
+        rows = [(d, report["delay_min"] + v - up[d]) for d, v, s in zip(h_end["d"], h_end[field], h_end["s"])
                 if s == RAN and v is not None and d in up and (cutoff is None or d + day_off < cutoff)]
         if len(rows) < MIN_REPORT:
             return None
         return self._series_from(rows, leg, trip_day)
 
-    def parse_report(self, req, leg):
-        """The traveller's report on the first leg: {"station": code, "delay_min": minutes} or None."""
-        raw = req.get("current")
+    def parse_report(self, req, leg, key="current"):
+        """The traveller's report: {"station": code, "delay_min": minutes} or None.
+        key "current": the first train, a stop before the change station. key "onward": the onward train,
+        a stop before the one where it leaves the change station."""
+        raw = req.get(key)
         if raw is None:
             return None
         try:
             station, delay = str(raw["station"]).upper(), float(raw["delay_min"])
         except (KeyError, TypeError, ValueError) as e:
-            raise BadRequest('current must be {"station": code, "delay_min": number}') from e
+            raise BadRequest(f'{key} must be {{"station": code, "delay_min": number}}') from e
         codes = [x[0] for x in self.train(leg["train"])["stops"]]
         if not -60 <= delay <= 1440:
-            raise BadRequest("current delay_min must be between -60 and 1440")
-        if station not in codes or codes.index(station) >= codes.index(leg["to"]):
-            raise BadRequest(f"train {leg['train']} does not call at {station} before {leg['to']}")
+            raise BadRequest(f"{key} delay_min must be between -60 and 1440")
+        end = leg["frm"] if key == "onward" else leg["to"]
+        if station not in codes or codes.index(station) >= codes.index(end):
+            where = f"before it leaves {end}" if key == "onward" else f"before {end}"
+            raise BadRequest(f"train {leg['train']} does not call at {station} {where}")
         return {"station": station, "delay_min": delay}
 
     def fail_rate(self, leg, station, cutoff):
@@ -155,15 +162,16 @@ class Planner:
              if n and s in (RAN, FAILED) and (cutoff is None or d < cutoff)]
         return s.count(FAILED) / len(s) if len(s) >= MIN_STATUS else None
 
-    def connection(self, a, b, first, trip_day, cutoff, a_series=None):
-        """a_series: replaces train A's arrival delays (a reported delay, see report_series)."""
+    def connection(self, a, b, first, trip_day, cutoff, a_series=None, b_series=None):
+        """a_series, b_series: replace train A's arrival and train B's departure delays (reported delays, see
+        report_series)."""
         station = a["to"]
         rates = [self.fail_rate(b, station, cutoff), self.fail_rate(b, b["to"], cutoff)]
         rate_a = self.fail_rate(a, station, cutoff) if first else 0.0
         covered = rate_a is not None and None not in rates
         p = 1 - (1 - (rate_a or 0.0)) * (1 - max(r or 0.0 for r in rates))
         conn = Connection(a_series if a_series is not None else self.series(a, station, "a", a["arr_off"], trip_day, cutoff),
-                          self.series(b, station, "p", b["dep_off"], trip_day, cutoff),
+                          b_series if b_series is not None else self.series(b, station, "p", b["dep_off"], trip_day, cutoff),
                           float(b["dep"] - a["arr"]), p if covered else 0.0)
         return conn, covered
 
@@ -192,9 +200,12 @@ class Planner:
         seed = zlib.crc32(json.dumps([req, meta["data_version"], cutoff], sort_keys=True).encode())
         report = self.parse_report(req, legs[0])
         a_series = self.report_series(legs[0], report, day.toordinal(), cutoff) if report else None
+        onward = self.parse_report(req, legs[1], "onward")
+        b_series = self.report_series(legs[1], onward, day.toordinal(), cutoff, onward=True) if onward else None
         # A reported delay changes what the history means, so the correction fitted without it is not applied.
-        calibration = CALIBRATION if a_series is None else None
-        built = [self.connection(a, b, i == 0, day.toordinal(), cutoff, a_series if i == 0 else None)
+        calibration = CALIBRATION if a_series is None and b_series is None else None
+        built = [self.connection(a, b, i == 0, day.toordinal(), cutoff, a_series if i == 0 else None,
+                                 b_series if i == 0 else None)
                  for i, (a, b) in enumerate(zip(legs, legs[1:]))]
         try:
             trip = assess_trip([c for c, _ in built], m, limit, seed=seed, calibration=calibration)
@@ -212,12 +223,15 @@ class Planner:
         return dict(
             connections=connections,
             trip=dict(p_success=trip.p_success, interval=[trip.ci_low, trip.ci_high], method=trip.method),
-            alternatives=self.alternatives(legs, day.toordinal(), m, limit, cutoff, seed, a_series, calibration),
+            alternatives=self.alternatives(legs, day.toordinal(), m, limit, cutoff, seed, a_series, calibration, b_series),
             limit=limit, min_transfer=m, data=meta,
             current_report=None if report is None else dict(
-                **report, used=a_series is not None, history_days=0 if a_series is None else len(a_series.arr))), legs
+                **report, used=a_series is not None, history_days=0 if a_series is None else len(a_series.arr)),
+            onward_report=None if onward is None else dict(
+                **onward, used=b_series is not None, history_days=0 if b_series is None else len(b_series.arr))), legs
 
-    def alternatives(self, legs, trip_day, m, limit, cutoff, seed, a_series=None, calibration=CALIBRATION):
+    def alternatives(self, legs, trip_day, m, limit, cutoff, seed, a_series=None, calibration=CALIBRATION,
+                     b_series=None):
         """Other trains for the last connection."""
         a, planned = legs[-2], legs[-1]
         station, dest = a["to"], planned["to"]
@@ -240,7 +254,9 @@ class Planner:
         self._load("delay_stats", [(f"T#{x['train']}", f"S#{s}") for x in found for s in (station, dest)])
         out = []
         for leg in [planned] + found:
-            conn, _ = self.connection(a, leg, len(legs) == 2, trip_day, cutoff, a_series if len(legs) == 2 else None)
+            two = len(legs) == 2  # reports describe the planned pair, so only the last connection of a 2-leg trip uses them
+            conn, _ = self.connection(a, leg, two, trip_day, cutoff, a_series if two else None,
+                                      b_series if two and leg is planned else None)
             arrival = self.series(leg, dest, "a", leg["arr_off"], trip_day, cutoff)
             if not len(arrival.arr):
                 continue

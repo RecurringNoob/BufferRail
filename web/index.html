@@ -158,6 +158,14 @@ tr.planned{background:#fefce8}
         <label for="cur_delay">Minutes late there (optional)</label>
         <input id="cur_delay" type="number" name="cd" min="-60" max="1440" placeholder="e.g. 60">
       </div>
+      <div class="field">
+        <label for="onw_station">Onward train: a station it passed before the change (optional)</label>
+        <input id="onw_station" name="os" list="stations-list" placeholder="e.g. LKO" autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="onw_delay">Minutes late there (optional)</label>
+        <input id="onw_delay" type="number" name="od" min="-60" max="1440" placeholder="e.g. 20">
+      </div>
     </div>
 
     <div class="actions-bar">
@@ -282,6 +290,8 @@ window.runPreset = (idx, mode) => {
   form.limit.value = 10;
   form.cs.value = p.current ? p.current.station : "";
   form.cd.value = p.current ? p.current.delay_min : "";
+  form.os.value = p.onward ? p.onward.station : "";
+  form.od.value = p.onward ? p.onward.delay_min : "";
   renderLegs();
   execute(mode);
 };
@@ -311,7 +321,7 @@ function view(r, happened, replayDate) {
   r.connections.forEach((c, i) => {
     const ok = c.p_miss <= r.limit;
     const o = happened && happened[i];
-    const cr = i === 0 && r.current_report;
+    const cr = i === 0 && r.current_report, ow = i === 0 && r.onward_report;
     const col = ok ? "var(--go)" : "var(--stop)";
     const adviceCls = ok ? "advice ok" : (c.recommended_slack_min === null ? "advice crit" : "advice");
     h += `<section class="card conn-card ${ok ? "good" : "bad"}">
@@ -328,6 +338,9 @@ function view(r, happened, replayDate) {
           ${cr ? (cr.used
             ? `<span class="chip" style="color:var(--go);border-color:var(--go)">Using your report: ${esc(cr.delay_min)} min late at ${esc(cr.station)} (${cr.history_days} past runs)</span>`
             : `<span class="chip" style="color:var(--warn);border-color:#f59e0b">Your report was not used: too few past runs have both stops</span>`) : ""}
+          ${ow ? (ow.used
+            ? `<span class="chip" style="color:var(--go);border-color:var(--go)">Onward train: ${esc(ow.delay_min)} min late at ${esc(ow.station)} (${ow.history_days} past runs)</span>`
+            : `<span class="chip" style="color:var(--warn);border-color:#f59e0b">Onward report not used: too few past runs have both stops</span>`) : ""}
         </div>
       </div>
 
@@ -397,7 +410,14 @@ async function execute(mode) {
     out.innerHTML = `<div class="banner-err">To use your train's delay, fill in both the station and the minutes late.</div>`;
     return;
   }
-  const current = reporting ? {current: {station: cs, delay_min: +cd}} : {};
+  const os = form.os.value.trim().toUpperCase(), od = form.od.value;
+  const onwardOn = !replay && (os !== "" || od !== "");
+  if (onwardOn && (os === "" || od === "")) {
+    out.innerHTML = `<div class="banner-err">To use the onward train's delay, fill in both the station and the minutes late.</div>`;
+    return;
+  }
+  const current = {...(reporting ? {current: {station: cs, delay_min: +cd}} : {}),
+                   ...(onwardOn ? {onward: {station: os, delay_min: +od}} : {})};
 
   out.innerHTML = `<div class="card loading"><div class="spinner"></div><span>${replay ? "Replaying historical runs before " + esc(dateVal) : "Running Monte Carlo connection assessment"}…</span></div>`;
   try {

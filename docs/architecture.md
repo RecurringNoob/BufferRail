@@ -104,6 +104,10 @@ The draw is seeded from the request, data version and replay cutoff, so answers 
    from the run's actual delay 3 or 6 stops before the junction, Brier improves by 0.026 to 0.039, including
    0.027 and 0.029 on Nov 2026. Weakness: the onward train's delays come from other dates, so a disruption
    that hits both trains at once makes the risk look too high.
+   The onward train can be reported the same way (`onward`): its departure delays at the change station become the
+   reported delay plus what it added or lost between its earlier stop and the change station. In the backtest it
+   is a small effect (Brier change -0.0049 in Dec 2025, -0.0005 in Nov 2026 alone, +0.0025 on top of the
+   first-train report); see [model-experiments.md](model-experiments.md).
 9. **Recency weighting (optional, off).** `HALF_LIFE` in the planner makes recent dates count more. It helped in
    2025 and not on Nov 2026, so it is off.
 
@@ -148,7 +152,7 @@ Every item is `{pk, sk, d: <JSON string>}`.
 
 | Route | Purpose | Status |
 | --- | --- | --- |
-| `POST /v1/assess` | `date`, `legs` (2 to 4), `min_transfer`, `limit`, optional `current` (`station`, `delay_min` for the first train). The response carries `current_report` (`used`, `history_days`) | Built |
+| `POST /v1/assess` | `date`, `legs` (2 to 4), `min_transfer`, `limit`, optional `current` and `onward` (`station`, `delay_min` for the first and the onward train). The response carries `current_report` and `onward_report` (`used`, `history_days`) | Built |
 | `GET /v1/replay` | Same assessment from earlier events only, plus outcome | Built, has look-ahead (below) |
 | `GET /v1/stations?q=` | Search by code or name | Built |
 | `GET /v1/health` | Data version and range | Built |

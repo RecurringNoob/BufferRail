@@ -58,7 +58,10 @@ python scripts/backtest.py "data/raw/**/*.parquet" --stations CNB,DDU --month 20
 
 `station` must be a stop of the first train before the change station. The response has `current_report` with
 `used` and `history_days`. If fewer than 20 past runs have both stops, the report is ignored and `used` is false.
-The page has the same two fields. Backtest it with `python scripts/backtest.py ... --report-stops 3`.
+The delay of the onward train can be added the same way, as `"onward": {"station": "LKO", "delay_min": 20}`, with a
+stop of that train before the change station (a train that starts at the change station has none). The response
+then has `onward_report`. The page has fields for both. Backtest with `python scripts/backtest.py ... --report-stops 3`
+and `--report-onward 3`.
 
 ## Deploy
 

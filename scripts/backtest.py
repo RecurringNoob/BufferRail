@@ -70,7 +70,23 @@ def reported(planner, a, stops_before):
     return None if h["s"][i] != RAN or value is None else {"station": station, "delay_min": float(value)}
 
 
-def run(df, stations, month, m=10.0, max_pairs=300, limit=0.10, report_stops=None):
+def reported_onward(planner, b, stops_before):
+    """What a traveller could read for the onward train B: its delay at the stop `stops_before` stops before the
+    change station, on the run that leaves it. None where that run has no record there (or B starts here)."""
+    codes = [x[0] for x in planner.train(b["train"])["stops"]]
+    j = codes.index(b["frm"])
+    if j - stops_before < 0:
+        return None
+    station = codes[j - stops_before]
+    h = planner.history(b["train"], station)
+    if not h or b["start"] not in h["d"]:
+        return None
+    i = h["d"].index(b["start"])
+    value = h["a"][i] if h["a"][i] is not None else h["p"][i]
+    return None if h["s"][i] != RAN or value is None else {"station": station, "delay_min": float(value)}
+
+
+def run(df, stations, month, m=10.0, max_pairs=300, limit=0.10, report_stops=None, report_onward=None):
     """Weekly expanding window. Legs, series, season filter and cancellation risk all come from the Planner,
     so a prediction here equals what the API gives for the same connection and cutoff."""
     rng, rows = np.random.default_rng(0), []
@@ -114,6 +130,8 @@ def run(df, stations, month, m=10.0, max_pairs=300, limit=0.10, report_stops=Non
                 ind = assess_connection(conn, m, limit, min_pairs=10**9, n_boot=1)
                 mean = float(conn.a.arr.mean() - max(conn.b.dep.mean(), 0) > slack - m)
                 cond, said = np.nan, np.nan  # prediction given a reported delay, and the delay reported
+                cond_b, said_b, cond_ab = np.nan, np.nan, np.nan  # same for a report on the onward train, and both
+                rs = rsb = None
                 if report_stops:
                     rep = reported(planner, a, report_stops)
                     rs = planner.report_series(a, rep, day, lo) if rep else None
@@ -121,6 +139,16 @@ def run(df, stations, month, m=10.0, max_pairs=300, limit=0.10, report_stops=Non
                         cond = assess_connection(Connection(rs, conn.b, conn.slack, conn.p_cancel), m, limit,
                                                  n_boot=1).p_miss  # raw: the correction is not applied to it
                         said = rep["delay_min"]
+                if report_onward:
+                    repb = reported_onward(planner, b, report_onward)
+                    rsb = planner.report_series(b, repb, day, lo, onward=True) if repb else None
+                    if rsb is not None:
+                        cond_b = assess_connection(Connection(conn.a, rsb, conn.slack, conn.p_cancel), m, limit,
+                                                   n_boot=1).p_miss
+                        said_b = repb["delay_min"]
+                        if rs is not None:
+                            cond_ab = assess_connection(Connection(rs, rsb, conn.slack, conn.p_cancel), m, limit,
+                                                        n_boot=1).p_miss
                 broke = np.nan
                 if r.buffer_min is not None:
                     with_buffer = dict(b, dep=a["arr"] + r.buffer_min)  # same run, leaving after the advised gap
@@ -130,7 +158,8 @@ def run(df, stations, month, m=10.0, max_pairs=300, limit=0.10, report_stops=Non
                                   model=r.p_miss, uncalibrated=raw.p_miss, independent=ind.p_miss,
                                   buffer=np.nan if r.buffer_min is None else r.buffer_min,
                                   train_mean=np.clip(mean, 0.01, 0.99), broke=broke, cutoff=lo,
-                                  conditional=cond, reported_delay=said))
+                                  conditional=cond, reported_delay=said,
+                                  conditional_onward=cond_b, reported_onward_delay=said_b, conditional_both=cond_ab))
         for c in cases:
             seen = bins.get(c["slack"] // 15)
             rows.append(dict(c, slack_bin=np.mean(seen) if seen else np.nan))
@@ -204,31 +233,38 @@ def report(res):
     lines.append(f"buffer check: broken on {res.broke.mean():.1%} of held-out cases (target 10% or less)")
     lines.append(f"advised gap: median {res.buffer.median():.0f} min, none possible for "
                  f"{res.buffer.isna().mean():.1%} of cases")
-    if "conditional" in res and res.conditional.notna().any():
-        sub = res.dropna(subset=["conditional"])
+    cond_cols = [c for c in ("conditional", "conditional_onward", "conditional_both") if c in res and res[c].notna().any()]
+    if cond_cols:
+        sub = res.dropna(subset=cond_cols)  # only cases where every reported prediction exists, so rows compare
         ys = sub.y.to_numpy()
+        what = {"conditional": "first train reported", "conditional_onward": "onward train reported",
+                "conditional_both": "both reported"}
         lines.append(f"with a reported delay: {len(sub)} of {len(res)} cases, base miss rate {ys.mean():.3f}")
-        lines.append(f"{'':14}{'Brier':>8}{'logloss':>9}{'ECE':>7}")
-        for k in ("model", "uncalibrated", "conditional"):
+        lines.append(f"{'':22}{'Brier':>8}{'logloss':>9}{'ECE':>7}")
+        for k in ("model", "uncalibrated", *cond_cols):
             p = sub[k].to_numpy()
             q = np.clip(p, 0.001, 0.999)
             which = np.minimum((p * 10).astype(int), 9)
             ece = sum(abs(p[which == b].mean() - ys[which == b].mean()) * np.mean(which == b) for b in np.unique(which))
-            lines.append(f"{k:14}{np.mean((p - ys) ** 2):8.4f}"
+            lines.append(f"{k:22}{np.mean((p - ys) ** 2):8.4f}"
                          f"{-np.mean(ys * np.log(q) + (1 - ys) * np.log(1 - q)):9.4f}{ece:7.3f}")
-        e = ((sub.conditional - sub.y) ** 2 - (sub.uncalibrated - sub.y) ** 2).groupby(sub.day).agg(["sum", "count"]).to_numpy()
-        idx = np.random.default_rng(0).integers(0, len(e), (2000, len(e)))
-        lo, hi = np.percentile(e[idx, 0].sum(1) / e[idx, 1].sum(1), [2.5, 97.5])
-        lines.append(f"Brier change, conditional against uncalibrated: {e[:, 0].sum() / e[:, 1].sum():+.4f} "
-                     f"(95% CI by date {lo:+.4f} to {hi:+.4f})")
-        for label, mask in (("reported under 10 min late", sub.reported_delay < 10),
-                            ("reported 10 to 59 min late", sub.reported_delay.between(10, 59)),
-                            ("reported 60+ min late", sub.reported_delay >= 60)):
-            g = sub[mask]
-            if len(g) >= 30:
-                lines.append(f"  {label:28}{len(g):6} cases, observed {g.y.mean():.3f}, "
-                             f"unconditional {g.uncalibrated.mean():.3f} (Brier {np.mean((g.uncalibrated - g.y) ** 2):.4f}), "
-                             f"conditional {g.conditional.mean():.3f} (Brier {np.mean((g.conditional - g.y) ** 2):.4f})")
+        for k in cond_cols:
+            e = ((sub[k] - sub.y) ** 2 - (sub.uncalibrated - sub.y) ** 2).groupby(sub.day).agg(["sum", "count"]).to_numpy()
+            idx = np.random.default_rng(0).integers(0, len(e), (2000, len(e)))
+            lo, hi = np.percentile(e[idx, 0].sum(1) / e[idx, 1].sum(1), [2.5, 97.5])
+            lines.append(f"Brier change, {what[k]} against uncalibrated: {e[:, 0].sum() / e[:, 1].sum():+.4f} "
+                         f"(95% CI by date {lo:+.4f} to {hi:+.4f})")
+        for k, col in (("conditional", "reported_delay"), ("conditional_onward", "reported_onward_delay")):
+            if k not in cond_cols:
+                continue
+            for label, mask in ((f"{what[k]}, under 10 min late", sub[col] < 10),
+                                (f"{what[k]}, 10 to 59 min late", sub[col].between(10, 59)),
+                                (f"{what[k]}, 60+ min late", sub[col] >= 60)):
+                g = sub[mask]
+                if len(g) >= 30:
+                    lines.append(f"  {label:42}{len(g):6} cases, observed {g.y.mean():.3f}, "
+                                 f"unconditional {g.uncalibrated.mean():.3f} (Brier {np.mean((g.uncalibrated - g.y) ** 2):.4f}), "
+                                 f"conditional {g[k].mean():.3f} (Brier {np.mean((g[k] - g.y) ** 2):.4f})")
     lines.append("reliability (predicted, observed, n):")
     which = np.minimum((res.model * 10).astype(int), 9)
     for b, g in res.groupby(which):
@@ -247,6 +283,8 @@ if __name__ == "__main__":
                     help="experiment: recency weighting, a date this many days old counts half (default: off)")
     ap.add_argument("--report-stops", type=int, default=None,
                     help="experiment: also predict given train A's actual delay this many stops before the junction")
+    ap.add_argument("--report-onward", type=int, default=None,
+                    help="experiment: also predict given the onward train's actual delay this many stops before the change station")
     ap.add_argument("--no-calibration", action="store_true",
                     help="experiment: serve the raw model, without the logistic correction")
     args = ap.parse_args()
@@ -256,13 +294,15 @@ if __name__ == "__main__":
     if args.no_season:
         planner_module.SEASON = set()
     stations = args.stations.upper().split(",")
-    res = run(prepare(load(args.patterns, stations)), stations, args.month, report_stops=args.report_stops)
+    res = run(prepare(load(args.patterns, stations)), stations, args.month, report_stops=args.report_stops,
+              report_onward=args.report_onward)
     text = report(res)
     if not res.empty:
         text += "\n" + slices(res)
     name = f"{args.month}-{'-'.join(stations)}" + ("-no-season" if args.no_season else "") \
         + (f"-hl{args.half_life:g}" if args.half_life else "") + ("-nocal" if args.no_calibration else "") \
-        + (f"-rep{args.report_stops}" if args.report_stops else "")
+        + (f"-rep{args.report_stops}" if args.report_stops else "") \
+        + (f"-onw{args.report_onward}" if args.report_onward else "")
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / f"backtest-{name}.txt").write_text(text + "\n", encoding="utf-8")

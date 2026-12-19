@@ -176,3 +176,48 @@ def test_bad_reports_are_rejected(tmp_path, files, bad):
     planner = Planner(ingest.build(prepared(tmp_path, old, new)))
     with pytest.raises(planner_module.BadRequest):
         planner.assess({"date": "2026-12-22", "legs": LEGS, "current": bad})
+
+
+ONWARD_TRAINS = {"91001": [("AAA", None, 360), ("BBB", 720, 730), ("CCC", 900, None)],
+                 "91002": [("EEE", None, 600), ("BBB", 770, 780), ("DDD", 1200, None)]}
+ONWARD_LEGS = [{"train": "91001", "from": "AAA", "to": "BBB"}, {"train": "91002", "from": "BBB", "to": "DDD"}]
+
+
+def onward_planner(tmp_path, monkeypatch):
+    monkeypatch.setattr(make_sample_data, "TRAINS", ONWARD_TRAINS)
+    old = make_sample_data.frame(pd.date_range("2025-12-01", "2026-01-31"), False, 1)
+    new = make_sample_data.frame(pd.date_range("2026-10-10", "2026-12-15"), True, 2)
+    return Planner(ingest.build(prepared(tmp_path, old, new)))
+
+
+def test_onward_report_moves_the_risk_both_ways(tmp_path, monkeypatch):
+    planner = onward_planner(tmp_path, monkeypatch)
+    req = {"date": "2026-12-22", "legs": ONWARD_LEGS}
+    none = planner.assess(req)[0]
+    late = planner.assess({**req, "onward": {"station": "EEE", "delay_min": 150}})[0]
+    on_time = planner.assess({**req, "onward": {"station": "EEE", "delay_min": 0}})[0]
+    assert none["onward_report"] is None and late["onward_report"]["used"]
+    assert late["onward_report"]["history_days"] >= planner_module.MIN_REPORT
+    # the onward train leaving 150 minutes late saves the connection; leaving on time does not
+    assert late["connections"][0]["p_miss"] < none["connections"][0]["p_miss"] <= on_time["connections"][0]["p_miss"] + 1e-9
+    assert late["connections"][0]["p_miss"] < 0.1  # A can still be later than 150 min on its worst days
+    both = planner.assess({**req, "current": {"station": "AAA", "delay_min": 150},
+                           "onward": {"station": "EEE", "delay_min": 150}})[0]
+    assert both["current_report"]["used"] and both["onward_report"]["used"]
+    assert both["connections"][0]["p_miss"] < planner.assess({**req, "current": {"station": "AAA", "delay_min": 150}}
+                                                             )[0]["connections"][0]["p_miss"]
+
+
+@pytest.mark.parametrize("bad", [{"station": "BBB", "delay_min": 5}, {"station": "DDD", "delay_min": 5},
+                                 {"station": "ZZZ", "delay_min": 5}, {"station": "EEE"}, {"station": "EEE", "delay_min": 9999}])
+def test_bad_onward_reports_are_rejected(tmp_path, monkeypatch, bad):
+    planner = onward_planner(tmp_path, monkeypatch)
+    with pytest.raises(planner_module.BadRequest):
+        planner.assess({"date": "2026-12-22", "legs": ONWARD_LEGS, "onward": bad})
+
+
+def test_onward_train_that_starts_at_the_change_station_cannot_be_reported(tmp_path, files):
+    old, new = files
+    planner = Planner(ingest.build(prepared(tmp_path, old, new)))
+    with pytest.raises(planner_module.BadRequest):  # 90002 starts at BBB: no earlier stop exists
+        planner.assess({"date": "2026-12-22", "legs": LEGS, "onward": {"station": "AAA", "delay_min": 30}})
