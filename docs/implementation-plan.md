@@ -14,7 +14,7 @@ of Dec 18.** Confirm the submission cut-off time before planning Dec 20.
 - [x] Prediction experiments: recency weighting, calibration, fog, recent delays, feature analysis ([model-experiments.md](model-experiments.md))
 - [x] Reported-delay input: API field, page field, backtest option; Brier gain of 0.026 to 0.039 on real data
 - [x] CNB presets with one-click assess and replay on the page, and a deployed API URL in `web/config.js` (Utk-858, Dec 18; not checked here)
-- [ ] Not done: redeploy with the reported-delay code, January 2026 run, a preset with a reported delay
+- [ ] Not done: redeploy with the latest code, a preset with a reported delay, the reports-plus-advised-gap check ([log](logs/2026-12-19-reports-buffer.md)). January 2026 was run once on 19 Dec.
 
 ## Step 1: unblock deploy and real data (Dec 17 night to Dec 18 morning)
 
@@ -58,7 +58,7 @@ whole dataset into memory.
 - [x] Align replay outcome and cutoff with the engine (F7); label the trip interval (F8, labelled only; a joint bootstrap is not built)
 - [x] Return training cutoff and sources used in each response
 - [x] Freeze choices, then run the January 2026 backtest once and report it with intervals (done 19 Dec: [model update, section 8](logs/2026-12-19-model-update.md))
-- [ ] Lock CORS, add throttling and an error alarm; upload `web/` to Amplify
+- [ ] Lock CORS, add throttling and an error alarm (`web/` is on Amplify)
 - [ ] Load test warm and cold; publish p50, p95 and cost per 1,000 assessments. A busy junction
       loads every departing train before the 20-candidate cap, so test one
 

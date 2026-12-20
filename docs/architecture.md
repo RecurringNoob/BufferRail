@@ -25,7 +25,7 @@ Success criteria:
 - January 2026 is reported once, as held out: the advised-gap failing share (4.4%, rule fixed in advance, see
   `docs/logs/2026-12-19-jan2026-preregistration.md`), Brier of the raw model, and the reported-delay gain. The shown
   probabilities are raw; the fixed correction was retired.
-- `POST /v1/assess` warm p95 of 500 ms without an LLM and 3 s with one; cold starts reported.
+- `POST /v1/assess` warm p95 of 500 ms without an LLM and 3 s with one; cold starts reported (target; not measured yet).
 - Works with live data switched off, and says which data it used.
 - Runs on AWS, deploys from code, ships with a cost estimate.
 
@@ -86,13 +86,13 @@ time `m`, fails on delay when `arrival_delay_A - max(departure_delay_B, 0) > s -
    `1 - (1 - p_A)(1 - p_B)(1 - q)`. Without coverage the result is delay-only and says so.
 5. **Outputs:** miss probability with a bootstrap interval, whole-trip success, and the smallest
    slack that keeps risk under the limit, or none.
-6. **Calibration:** delay risk is corrected by a two-parameter logistic fit on the November and
-   December 2025 backtests (CNB only), before cancellation risk is added. The buffer uses the same
-   correction. Shown delay risk stays between about 2% and 96%. A fit on one month alone made the
-   other month worse, so the correction is mild (slope 0.86). It does not improve probability scores on
-   a new winter (Nov 2026: Brier 0.0775 against 0.0750 without it); it is kept because it holds the
-   advised gap closer to target (9.3% broken against 11.6%, mean of three test sets). January 2026 is not
-   used in the fit.
+6. **Calibration and advised gap:** shown probabilities are raw. A fixed two-parameter correction (fitted on Nov and
+   Dec 2025 at CNB) was retired on 19 Dec: over seven winter months it scored worse than the raw model
+   (Brier +0.0008). The advised gap is solved at `limit * factor`, where the factor is 0.7, and 0.5 for trips in
+   December and January (`buffer_factor`). The response carries `advice_limit`, the risk the gap was solved for,
+   and the page words its advice with it. January 2026 was held out and run once on the rule as fixed in advance:
+   4.4% of advised gaps failed (target 10% or less), though January was an easy month. The factor was not checked
+   with a reported delay. See `docs/logs/2026-12-19-model-update.md`.
 7. **Alternatives:** trains leaving X from 6 hours before to 24 hours after A's scheduled
    arrival (20 scored, 6 returned), within-limit ones first by likely arrival.
 
@@ -168,11 +168,11 @@ F1 to F4 were reproduced, before the fixes, by [`logs/2026-12-17-repro.py`](logs
 | ID | Limit | Effect |
 | --- | --- | --- |
 | F1 | Fixed: replay and backtest use the scheduled times stored for that date | The list of stops still comes from the latest run |
-| F2 | Fixed: a load deletes rows it does not contain | Loading fewer junctions removes the others; not yet run on real DynamoDB |
-| F3 | Fixed: files are read one by one and given the same columns and types | Not yet run on real files |
+| F2 | Fixed: a load deletes rows it does not contain | Loading fewer junctions removes the others; run on real DynamoDB |
+| F3 | Fixed: files are read one by one and given the same columns and types | Run on the real delay files (backtests and the CNB load) |
 | F4 | Fixed: a later leg is searched over a full week | A long wait is accepted and shown as a large gap |
 | F5 | Fixed: the backtest builds legs and connections through the planner | Scores single connections, not whole trips |
-| F6 | Fixed: `build_layer.sh` is executable; synth and deploy fail without the layer | Not yet deployed |
+| F6 | Fixed: `build_layer.sh` is executable; synth and deploy fail without the layer | Deployed (see the README); the live API's code version is not checked here |
 | F7 | Replay outcome ignores a destination cancellation of train B; the cancellation cutoff uses start date, not event date | Fixed: `Planner.outcome` is the one rule for replay and backtest (destination cancellation counts, early departure is not credited), and the cancellation rate cuts by event date as the delay series do |
 | F8 | Mixed and independent trip intervals are products or scaled bounds, not a joint bootstrap | Interval can be too narrow or poorly calibrated. Labelled "sampling range" in the API and page; the method is unchanged |
 | F9 | Only six ranked rows are returned | Fixed: the planned train is always shown, replacing the last row when it ranks below sixth |
