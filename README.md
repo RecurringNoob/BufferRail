@@ -2,13 +2,12 @@
 
 **Will your train connection hold?** Fog Mode estimates the probability of missing each connection on Indian trains, recommends how much gap to leave, and ranks alternative trains. It is built from 28.2 million real stop-level delay records and tested against months it never saw.
 
-Built for Winter Hacks (Dec 17 to 20, 2026) by [RecurringNoob](https://github.com/RecurringNoob) and [Utk-858](https://github.com/Utk-858).
-
+Built for Winter Hacks (Dec 17 to 20, 2026)
 | | |
 | --- | --- |
 | Live app | https://main.d34hwzyytjne0x.amplifyapp.com |
 | API | https://0gsgt17qp9.execute-api.ap-south-1.amazonaws.com (`/v1/health`) |
-| Demo video | _add link_ |
+| Demo video |https://youtu.be/ERSW-1BKvOo |
 | Method, results, API | [docs/](docs/README.md) |
 
 ---
